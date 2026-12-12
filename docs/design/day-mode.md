@@ -138,6 +138,10 @@ point legends use the slot's geometry from `report_speed_marks.MARKERS`.
 | GPT-6.1 Terra | 8 | `#727327` | `#c6c76a` | Hexagon |
 | GPT-6.2 Astra | 9 | `#84478f` | `#dfa1f0` | Four-point star |
 | GPT-6.2 Sol | 10 | `#98562b` | `#f0a370` | Plus |
+| GPT-6.3 Astra | 11 | `#00725a` | `#59e5bb` | Diagonal cross |
+
+In 2.13.10, GPT-6.3 Astra moves from the fallback palette to slot 11 so it
+can be compared with earlier Astra models without changing their identities.
 
 The 2.13.7 launch assigns distinct slots to the two GPT-6.2 models, which
 otherwise shared the same fallback slot. This intentional launch assignment

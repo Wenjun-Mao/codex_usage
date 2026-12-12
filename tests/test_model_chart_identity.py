@@ -75,12 +75,12 @@ def test_overview_points_use_the_same_model_shapes_as_detail_and_legend():
 
 
 def test_gpt_6_2_has_distinct_identities_across_usage_and_speed_charts():
-    models = ('gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol')
+    models = ('gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol')
     usage = plot([{model: 10 for model in models}], metric='cost', labels=models,
                  incomplete=[False], color_domain='model')
     speed = speed_document(models, hourly=True)
     root = ET.fromstring(('<main>'+usage+speed+'</main>').replace('&middot;', '&#183;'))
-    for model, slot in (('gpt-6.2-astra', 9), ('gpt-6.2-sol', 10)):
+    for model, slot in (('gpt-6.3-astra', 11), ('gpt-6.2-astra', 9), ('gpt-6.2-sol', 10)):
         assert assign_model_color_slots((model,)) == {model: slot}
         color = f'var(--model-{slot})'
         assert any(model in bar.find('desc').text for bar in root.findall(f'.//rect[@fill="{color}"]'))

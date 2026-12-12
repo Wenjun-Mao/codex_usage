@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 2.13.10 - 2026-12-11
+
+- Add GPT-6.3 Astra with launch-date Standard API-equivalent pricing, including
+  long-context requests, and Standard Codex credit estimates.
+- Distinguish Astra 6.3 from earlier models in usage and speed charts without
+  changing existing model colors or markers.
+
 ## 2.13.9 - 2026-11-25
 
 - Prevent a stale task reading from falsely splitting an allowance cycle and

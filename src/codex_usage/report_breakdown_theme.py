@@ -13,6 +13,7 @@ _MODEL_COLOR_CSS = """
       --model-8: #727327;
       --model-9: #84478f;
       --model-10: #98562b;
+      --model-11: #00725a;
       --model-separator: var(--surface);
       --model-focus-inner: var(--text);
       --model-focus-outer: var(--accent-strong);
@@ -29,6 +30,7 @@ _MODEL_COLOR_CSS = """
       --model-8: #c6c76a;
       --model-9: #dfa1f0;
       --model-10: #f0a370;
+      --model-11: #59e5bb;
     }
     .model-color-slot-0 { background: var(--model-0); }
     .model-color-slot-1 { background: var(--model-1); }
@@ -41,6 +43,7 @@ _MODEL_COLOR_CSS = """
     .model-color-slot-8 { background: var(--model-8); }
     .model-color-slot-9 { background: var(--model-9); }
     .model-color-slot-10 { background: var(--model-10); }
+    .model-color-slot-11 { background: var(--model-11); }
     @media (forced-colors: active) {
       :root, html[data-codex-theme="night"] {
         --model-0: CanvasText;
@@ -54,6 +57,7 @@ _MODEL_COLOR_CSS = """
         --model-8: CanvasText;
         --model-9: CanvasText;
         --model-10: CanvasText;
+        --model-11: CanvasText;
       }
     }
 """
@@ -239,6 +243,7 @@ _PROJECT_BREAKDOWN_CSS = """
       --model-8: var(--text);
       --model-9: var(--text);
       --model-10: var(--text);
+      --model-11: var(--text);
       --model-separator: var(--bg);
       --model-focus-inner: var(--bg);
       --model-focus-outer: var(--accent);
