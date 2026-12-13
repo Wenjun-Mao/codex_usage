@@ -150,6 +150,20 @@ def test_release_visual_gate_installs_all_meter_styling_engines() -> None:
     assert "uv run playwright install chromium firefox webkit" in workflow
 
 
+def test_linux_native_headers_are_provisioned_for_both_runtime_builds() -> None:
+    action = (ROOT / ".github/actions/qualification-tools/action.yml").read_text()
+    assert "runner.os == 'Linux' && inputs.linux_runtime == 'true'" in action
+    assert "packages=(libffi-dev libbz2-dev zlib1g-dev)" in action
+    assert 'apt-get install -y --no-install-recommends "${packages[@]}"' in action
+    text = read_workflow()
+    assert text.count("linux_runtime:") == 1
+    core = extract_workflow_job(text, "core")
+    assert core.index('linux_runtime: "true"') < core.index("qualification_runtime.py prepare")
+    producer = (WORKFLOW.parent / "qualification-runtime.yml").read_text()
+    assert producer.index("linux_runtime: ${{ matrix.target == 'linux-core'") < producer.index(
+        "qualification_runtime.py produce")
+
+
 def test_runtime_reuse_requires_a_separate_clean_producer_and_explicit_pin() -> None:
     text = read_workflow()
     core = extract_workflow_job(text, "core")

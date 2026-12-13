@@ -37,6 +37,11 @@ Only authorized, scoped commits/pushes may establish that candidate on `main`.
 
 ### Qualification Runtime Reuse
 
+Both Linux runtime jobs provision the development headers for libffi, bzip2
+and zlib before compiling CPython. The installed package versions participate
+in the runtime fingerprint. A failed probe reports its last recognized
+checkpoint without forwarding raw subprocess output.
+
 Linux core and native Apple Silicon packaging can reuse the compiled CPython,
 OpenSSL and SQLite dependency runtime. By default, both jobs build it from the
 pinned upstream inputs. Windows continues through its native runtime builder.

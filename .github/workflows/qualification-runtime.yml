@@ -24,6 +24,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/qualification-tools
+        with:
+          linux_runtime: ${{ matrix.target == 'linux-core' && 'true' || 'false' }}
       - name: Build the pinned dependency runtime on a clean runner
         id: runtime
         shell: bash

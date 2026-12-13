@@ -112,6 +112,9 @@ def build(root, jobs, *, isolate_bootstrap_linkage=False):
     shutil.copy2(sqlite_source / "sqlite3ext.h", prefix / "include/sqlite3ext.h")
     env.update(LIBSQLITE3_CFLAGS=f"-I{prefix}/include", LIBSQLITE3_LIBS=f"{library} -lm",
                CFLAGS="-O3", LDFLAGS=f"-Wl,-rpath,{prefix}/lib")
+    if sys.platform.startswith("linux"):
+        # CPython also probes -lsqlite3 separately from LIBSQLITE3_LIBS.
+        env["LDFLAGS"] = f"-L{prefix}/lib {env['LDFLAGS']}"
     python_build = root / "python-build"
     python_build.mkdir(exist_ok=True)
     run([python_source / "configure", f"--prefix={prefix}", "--enable-shared",

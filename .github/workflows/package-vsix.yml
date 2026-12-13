@@ -64,6 +64,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/qualification-tools
+        with:
+          linux_runtime: "true"
       - name: Restore or build pinned official SQLite test runtime
         shell: bash
         env:

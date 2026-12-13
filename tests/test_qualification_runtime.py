@@ -242,6 +242,21 @@ def test_linux_runtime_verification_uses_only_the_candidate_library_path(tmp_pat
     assert not list(tmp_path.iterdir())
 
 
+def test_failed_probe_names_only_the_last_recognized_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.sys, "platform", "linux")
+
+    def fail(command, **kwargs):
+        assert kwargs["capture_output"]
+        raise subprocess.CalledProcessError(1, command,
+            output=b"probe: python-abi\nprobe: _bz2\nprobe: not-a-check\n",
+            stderr=b"untrusted process output")
+
+    monkeypatch.setattr(runtime.subprocess, "run", fail)
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        runtime.verify_runtime(tmp_path, {})
+    assert caught.value.__notes__ == ["Private runtime verification failed at _bz2"]
+
+
 @pytest.mark.parametrize("target", ["linux-core", "macos-package"])
 def test_native_build_fingerprint_ignores_run_local_path_shims(target, tmp_path, monkeypatch):
     os_name, machine = runtime.TARGETS[target]
@@ -254,7 +269,15 @@ def test_native_build_fingerprint_ignores_run_local_path_shims(target, tmp_path,
     tool = tmp_path / "compiler"
     tool.write_bytes(b"compiler")
     monkeypatch.setattr(runtime.shutil, "which", lambda name, *, path: str(tool))
-    monkeypatch.setattr(runtime.subprocess, "check_output", lambda *args, **kwargs: "version")
+    package_version = "1"
+
+    def version(command, **kwargs):
+        if command[0] == "dpkg-query":
+            assert command[1:] == ["-W", "libffi-dev", "libbz2-dev", "zlib1g-dev"]
+            return package_version
+        return "version"
+
+    monkeypatch.setattr(runtime.subprocess, "check_output", version)
     candidate = tmp_path / "stable-checkout"
 
     def fingerprint_for(role):
@@ -266,12 +289,15 @@ def test_native_build_fingerprint_ignores_run_local_path_shims(target, tmp_path,
 
     assert fingerprint_for("producer") == fingerprint_for("consumer")
     prior = fingerprint_for("producer")
+    package_version = "2"
+    assert (prior != fingerprint_for("consumer")) == (target == "linux-core")
+    prior = fingerprint_for("producer")
     tool.write_bytes(b"changed compiler")
     assert prior != fingerprint_for("consumer")
 
 
 @pytest.mark.parametrize(("target", "missing"), [
-    ("linux", "_ctypes"), ("linux", "_posixshmem"), ("darwin", "_scproxy"),
+    ("linux", "_ctypes"), ("linux", "_bz2"), ("linux", "_posixshmem"), ("darwin", "_scproxy"),
 ])
 def test_runtime_capability_probe_requires_native_modules(target, missing, tmp_path, monkeypatch):
     monkeypatch.setattr(probe.sys, "platform", target)

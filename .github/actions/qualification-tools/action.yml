@@ -1,8 +1,24 @@
 name: Qualification tools
 description: Locked Python and Node tools; no publisher credentials
+inputs:
+  linux_runtime:
+    description: Provision headers for the private Linux CPython build
+    default: "false"
 runs:
   using: composite
   steps:
+    - name: Ensure native CPython prerequisites
+      if: runner.os == 'Linux' && inputs.linux_runtime == 'true'
+      shell: bash
+      run: |
+        packages=(libffi-dev libbz2-dev zlib1g-dev)
+        for package in "${packages[@]}"; do
+          if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+            break
+          fi
+        done
     - uses: actions/setup-python@v6
       with:
         python-version: "3.13"

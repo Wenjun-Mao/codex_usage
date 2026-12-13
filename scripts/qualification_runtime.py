@@ -16,6 +16,7 @@ from time import monotonic
 from zipfile import BadZipFile
 from zlib import error as CompressionError
 
+from check_qualification_runtime import COMMON_MODULES, PLATFORM_MODULES
 from release.github import GitHub
 from release.policy import MAX_ARCHIVE, REPOSITORY, ROOT, canonical, digest, fingerprint, positive, require
 from release.runtime_archive import pack, unpack
@@ -100,6 +101,8 @@ def identity(target, root, env):
     commands = [["cc", "--version"]]
     if target == "macos-package":
         commands += [["xcodebuild", "-version"], ["xcrun", "--show-sdk-path"], ["xcrun", "--show-sdk-version"]]
+    elif target == "linux-core":
+        commands.append(["dpkg-query", "-W", "libffi-dev", "libbz2-dev", "zlib1g-dev"])
     tool_versions = [subprocess.check_output(command, env=env, text=True, timeout=15).strip()
         for command in commands]
     return {"target": target, "image": image, "platform": [sys.platform, platform.machine()],
@@ -147,11 +150,19 @@ def verify_runtime(root, env):
     if sys.platform == "linux":
         env = {**env, "LD_LIBRARY_PATH": str(prefix / "lib")}
     with TemporaryDirectory(dir=env.get("TMPDIR"), prefix="runtime-check-") as temporary:
-        subprocess.run([str(prefix / "bin/python3.13"), "-I", "-B",
+        command = [str(prefix / "bin/python3.13"), "-I", "-B",
             str(ROOT / "scripts/check_qualification_runtime.py"), str(prefix),
             PYTHON.directory.removeprefix("Python-"), OPENSSL.directory.removeprefix("openssl-"),
-            str(ROOT / "src"), str(Path(temporary) / "environment")],
-            env=env, check=True, capture_output=True, timeout=30)
+            str(ROOT / "src"), str(Path(temporary) / "environment")]
+        try:
+            subprocess.run(command, env=env, check=True, capture_output=True, timeout=30)
+        except subprocess.CalledProcessError as error:
+            # Only surface the probe checkpoint, never an artifact's raw output.
+            names = {*COMMON_MODULES, *PLATFORM_MODULES[sys.platform], "python-abi", "openssl", "sqlite", "offline-venv"}
+            steps = re.findall(rb"^probe: ([A-Za-z0-9_.-]{1,40})$", error.stdout or b"", re.MULTILINE)
+            step = next((s.decode() for s in reversed(steps) if s.decode() in names), "interpreter-startup")
+            error.add_note(f"Private runtime verification failed at {step}")
+            raise
 
 
 def fresh_build(root, env):

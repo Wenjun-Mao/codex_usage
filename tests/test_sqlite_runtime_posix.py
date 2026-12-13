@@ -58,6 +58,29 @@ def test_reuse_requires_original_archives_inputs_and_installed_bytes(tmp_path, m
             builder.validate_saved(saved, tmp_path)
 
 
+def test_linux_configure_can_resolve_pinned_sqlite_without_system_devel_package(tmp_path, monkeypatch):
+    monkeypatch.setattr(builder.sys, "platform", "linux")
+    root = tmp_path / "runtime"
+    native = root / "sources"
+    native.mkdir(parents=True)
+    for name in ("sqlite3.c", "sqlite3.h", "sqlite3ext.h"):
+        (native / name).touch()
+    monkeypatch.setattr(builder, "prepare", lambda *_: native)
+
+    def configure(arguments, *, cwd, env, log):
+        if arguments == ["make", "install_dev"]:
+            (root / "install/include").mkdir()
+        if arguments[0] == native / "configure":
+            private = root / "install/lib"
+            assert env["LDFLAGS"].split() == [f"-L{private}", f"-Wl,-rpath,{private}"]
+            assert env["LIBSQLITE3_LIBS"] == f"{private}/libsqlite3.a -lm"
+            raise RuntimeError("verified configure arguments")
+
+    monkeypatch.setattr(builder, "run", configure)
+    with pytest.raises(RuntimeError, match="verified configure arguments"):
+        builder.build(root, 1, isolate_bootstrap_linkage=True)
+
+
 @pytest.mark.parametrize("isolate", [False, True])
 def test_native_compiler_does_not_inherit_qualification_bootstrap_linkage(tmp_path, monkeypatch, isolate):
     monkeypatch.setenv("LD_LIBRARY_PATH", "/setup-python/lib")
