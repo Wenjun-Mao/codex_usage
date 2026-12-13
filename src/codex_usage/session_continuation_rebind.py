@@ -56,7 +56,12 @@ def _candidate(entry, cached):
                      != (entry.size_bytes, entry.mtime_ns)))
             and type(cached["checkpoint_offset"]) is int
             and 0 < cached["checkpoint_offset"] <= entry.size_bytes
-            and str(cached["checkpoint_inode"]) not in ("0", str(entry.source_inode)))
+            and str(cached["checkpoint_inode"]) != "0"
+            and (str(cached["checkpoint_inode"]) != str(entry.source_inode)
+                 # A restored page can regain its old inode. For same-inode
+                 # repair, require both digest windows to cover every byte.
+                 or (cached["error"] == _STALE and cached["checkpoint_offset"] == entry.size_bytes
+                     and entry.size_bytes <= prefix_width(entry.size_bytes))))
 
 
 def plan_rebinds(connection, inventory, physical_inventory, cached_rows, blocked, *, max_bytes):

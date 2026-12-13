@@ -100,16 +100,18 @@ def test_denied_checkout_cannot_hide_recovered_usage(tmp_path, monkeypatch, reco
     legacy.unlink()
     replace_with_tail(page)
     blocked = checkout if denied == "checkout" else checkout / ".git"
-    stat = Path.stat
+    # Python 3.14 no longer implements these predicates through Path.stat.
+    predicate = "exists" if denied == "checkout" else "is_dir"
+    check = getattr(Path, predicate)
     probes = []
 
     def guarded(path, *args, **kwargs):
         if path == blocked:
             probes.append(path)
             raise PermissionError("checkout unavailable")
-        return stat(path, *args, **kwargs)
+        return check(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "stat", guarded)
+    monkeypatch.setattr(Path, predicate, guarded)
     assert capture(tmp_path).status.coverage.complete
     assert probes
     records = load_ledger_records(ledger_database_path(tmp_path))

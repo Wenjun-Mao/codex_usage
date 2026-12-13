@@ -7,7 +7,9 @@ from codex_usage import agent_capture
 from codex_usage.agent_paths import ledger_database_path
 from codex_usage.agent_rebuild import rebuild_stale_source_slice, stale_source_keys
 from codex_usage.ledger_schema import open_ledger
+from codex_usage.session_row_relevance import CHECKPOINT_DIGEST_BYTES
 from test_continuation_rebind import ASTRA, KEY, capture, events, prepare, replace_with_tail, tokens
+from test_paginated_history import corpus
 
 
 @pytest.fixture(autouse=True)
@@ -17,6 +19,41 @@ def offline(monkeypatch):
 
 def _row(value):
     return json.dumps(value).encode() + b"\n"
+
+
+@pytest.mark.parametrize("padding,changed", [
+    (0, False), (CHECKPOINT_DIGEST_BYTES // 2, False),
+    (0, True), (CHECKPOINT_DIGEST_BYTES, True),
+], ids=["original", "overlapping-windows", "wrong-model", "unverified-middle"])
+def test_returning_checkpoint_inode_requires_an_exact_repair(tmp_path, padding, changed):
+    legacy, page, _ = corpus(tmp_path / "sessions", 120)
+    lines = page.read_bytes().splitlines()
+    lines[1] = b" " * padding + lines[1] + b" " * padding
+    original = b"\n".join(lines) + b"\n"
+    page.write_bytes(original)
+    inode = page.stat().st_ino
+    capture(tmp_path)
+    trusted = events(tmp_path)
+    assert [r[-1] for r in trusted] == [100, 20, 30]
+    legacy.unlink()
+
+    # Keep the original object so restoration exercises inode reuse on every filesystem.
+    held = tmp_path / "original"
+    page.replace(held)
+    page.write_bytes(original.replace(b'"total_tokens": 150', b'"total_tokens": 180'))
+    assert capture(tmp_path).status.coverage.stale_sources == 1
+    if changed:
+        held.write_bytes(original.replace(b"gpt-6.1-sol", b"gpt-6.2-sol"))
+        assert held.read_bytes() != original
+    held.replace(page)
+    assert page.stat().st_ino == inode
+    assert capture(tmp_path).status.coverage.stale_sources == int(changed)
+    assert events(tmp_path) == trusted
+    again = capture(tmp_path)
+    assert again.status.coverage.stale_sources == int(changed)
+    if not changed:
+        assert again.stats.source_bytes_read == 0
+    assert events(tmp_path) == trusted
 
 
 @pytest.mark.parametrize("bad", [

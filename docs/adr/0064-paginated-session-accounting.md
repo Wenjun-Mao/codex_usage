@@ -147,6 +147,9 @@ allow the existing checkpoint to follow the new inode only when:
   and leave the source visibly incomplete.
 
 This is a bounded continuity check, not a hash of every interior byte.
+If a restored page regains the original inode, a stale append guard can
+also clear at the exact saved length when the two digest windows together
+cover every byte. Unchanged size and inode alone are never proof of repair.
 It does not fill an unknown opening. A saved opening gap remains a gap
 until an exact replacement is available. Resume at the verified offset:
 ignore replayed rows without letting them change model or turn, and count
