@@ -13,16 +13,18 @@ from codex_usage.allowance_index import indexed_allowance_report
 from codex_usage.breakdown_aggregation import aggregate
 from codex_usage.breakdown_evidence import prepare_evidence, weekly_anchors
 from codex_usage.breakdown_intervals import BreakdownInterval
+from codex_usage.breakdown_meter_cache import InvalidMeterCache, read_meter_payload
 from codex_usage.breakdown_preparation import prepare_account
-from codex_usage.breakdown_day_cache import reused_display_day as display_day
+from codex_usage.breakdown_day_cache import AccountDays, reused_display_day as display_day
 from codex_usage.breakdown_commands import BreakdownScopeExpired, issued_action, receipt, prune_receipts, RECEIPT_PREFIX
 from codex_usage.breakdown_state import validate_state
 from codex_usage.ledger_queries import query_ledger_records, query_ledger_status, query_ledger_transitions
 from codex_usage.ledger_schema import ledger_revision, open_ledger
+from codex_usage.ledger_snapshot_identity import cache_writer, commit_cache_write, identify, snapshot_file
 from codex_usage.parser import finalize_session_records
 from codex_usage.project_transitions import apply_project_transitions
 
-BREAKDOWN_REVISION = 8
+BREAKDOWN_REVISION = 9
 BREAKDOWN_RENDER_REVISION = 4
 
 
@@ -32,25 +34,30 @@ def digest(value):
 
 def load(connection, key):
     row = connection.execute("select html from rendered_reports where cache_key=?", (key,)).fetchone()
-    return json.loads(row[0]) if row else None
+    if row is None:
+        return None
+    if key.startswith("breakdown-account:") and key.split(":", 2)[-1].startswith("meter:"):
+        return read_meter_payload(row[0])
+    return json.loads(row[0])
 
 
-def store(path, revision, payloads, *, history_cache=None, dependency=None):
+def store(path, revision, payloads, *, history_cache=None, dependency=None, source_file=None):
     from codex_usage.agent_reports import PRICING_REVISION
     from codex_usage.dashboard_preparation_tracking import token
-    with open_ledger(path) as writer:
-        writer.execute("begin immediate")
-        if ledger_revision(writer) != revision or dependency is None or token(writer) != dependency:
+    encoded = [(key, value if isinstance(value, str) else json.dumps(value)) for key, value in payloads.items()]
+    source_file = source_file or identify(path)
+    with cache_writer(path, source_file) as writer:
+        if writer is None or ledger_revision(writer) != revision or dependency is None or token(writer) != dependency:
             return
+        created_at = datetime.now(UTC).isoformat()
         writer.executemany("insert or replace into rendered_reports values (?,?,?,?,?)",
-            [(k, revision, PRICING_REVISION, datetime.now(UTC).isoformat(), v if isinstance(v, str) else json.dumps(v))
-             for k, v in payloads.items()])
+            ((key, revision, PRICING_REVISION, created_at, value) for key, value in encoded))
         prune_receipts(writer)
         from codex_usage.allowance_history_navigation import RECEIPT_PREFIX as allowance_prefix
         prune_receipts(writer, prefix=allowance_prefix)
         if history_cache is not None:
             history_cache.finish(writer)
-        writer.commit()
+        commit_cache_write(writer, path, source_file)
 
 
 def valued_query(connection, keys, *, auto_transitions, bounds):
@@ -70,7 +77,7 @@ def prepare(connection, path, report_range, keys, timezone, status, kwargs, sink
     captured_times = list(account["extent"])
     captured_times.extend(v / 1e6 for v in extent if v is not None)
     metadata = {"evidence": evidence, "ranges": dict(account["ranges"]), "complete": status.coverage.complete,
-                "account_prefix": account_prefix,
+                "account_prefix": account_prefix, "meter_partitions": account["meter_partitions"],
                 "default_grain": "hourly" if kwargs["range_name"] in {"today", "yesterday"} else "daily"}
     selected = sink["valued"] if "valued" in sink else valued_query(connection, keys,
         auto_transitions=kwargs.get("auto_transitions", True), bounds=report_range.bounds)
@@ -130,6 +137,7 @@ def render_breakdown_report(codex_home, *, breakdown_action=None, allowance_acti
                             allowance_history='eager', **kwargs):
     from codex_usage.agent_reports import PRICING_REVISION, REPORT_RENDER_REVISION, RenderedLedgerReport
     from codex_usage.report_usage_breakdown import render_breakdown
+    from codex_usage.report_presentation_scope import presentation_scope
     from codex_usage.speed_reports import render_speed_report
     started = monotonic()
     if allowance_history not in ('eager', 'deferred', 'requested'):
@@ -140,7 +148,7 @@ def render_breakdown_report(codex_home, *, breakdown_action=None, allowance_acti
         start_date=kwargs.get("start_date"), end_date=kwargs.get("end_date"), now=kwargs["now"])
     keys = sorted(set(kwargs["project_keys"] or []))
     path = ledger_database_path(codex_home)
-    writes, sink, encoded_writes = {}, {}, {}
+    writes, sink = {}, {}
     with open_ledger(path, read_only=True) as connection:
         connection.execute("begin")
         from codex_usage.dashboard_preparation_tracking import token
@@ -164,7 +172,7 @@ def render_breakdown_report(codex_home, *, breakdown_action=None, allowance_acti
         account_identity = [status.revision, PRICING_REVISION, BREAKDOWN_REVISION,
             ALLOWANCE_INDEX_REVISION, ALLOWANCE_REPORT_REVISION, str(timezone), status.coverage.complete,
             live_evidence_state(live), any(datetime.fromisoformat(p.timestamp).timestamp() > live["now"]
-                for p in weekly_anchors(live))]
+                for p in weekly_anchors(live)), dependency]
         account_prefix = "breakdown-account:" + digest(account_identity) + ":"
         history_prefix = "breakdown-history:" + digest([account_identity, keys, kwargs.get("auto_transitions", True)]) + ":"
         identity = [status.revision, PRICING_REVISION, BREAKDOWN_REVISION,
@@ -194,7 +202,7 @@ def render_breakdown_report(codex_home, *, breakdown_action=None, allowance_acti
                     preparation=sink["quota"], include_history=not deferred)
                 report["status"] = live
                 account, partitions = prepare_account(prepare_evidence(connection, report, kwargs["now"],
-                    preparation=sink["quota"]), timezone)
+                    preparation=sink["quota"], packed_meter=True), timezone)
                 writes.update({account_prefix + k: v for k, v in partitions.items()})
                 writes[account_prefix + "metadata"] = account
             metadata, partitions = prepare(connection, path, report_range, keys, timezone, status, kwargs, sink, account, account_prefix)
@@ -206,28 +214,32 @@ def render_breakdown_report(codex_home, *, breakdown_action=None, allowance_acti
         state, reason = initial_state(metadata, live)
         if args is not None:
             state = validate_state(args["state"])
+        account_days = AccountDays(connection, writes, metadata["account_prefix"], timezone,
+                                   sink["quota"], metadata["meter_partitions"])
+
         def partition(name, default):
             nonlocal cold_seconds
             if name.startswith(("meter-display:", "balance-display:")):
-                def account_read(suffix):
-                    key = metadata["account_prefix"] + suffix
-                    return writes[key] if key in writes else load(connection, key)
-                cached = account_read(name)
+                key = metadata["account_prefix"] + name
+                cached = writes[key] if key in writes else load(connection, key)
                 if cached is None:
                     display_start = monotonic()
-                    def encoded_read(suffix):
-                        key = metadata["account_prefix"] + suffix
-                        if key in writes:
-                            if key not in encoded_writes:
-                                encoded_writes[key] = json.dumps(writes[key])
-                            return encoded_writes[key]
-                        row = connection.execute("select html from rendered_reports where cache_key=?", (key,)).fetchone()
-                        return row[0] if row else None
-                    cached = display_day(name, timezone, encoded_read, sink["quota"].history_cache)
-                    writes[metadata["account_prefix"] + name] = cached
+                    cache = sink["quota"].history_cache
+                    try:
+                        cached = display_day(name, timezone, account_days.encoded, cache)
+                    except InvalidMeterCache:
+                        account_days.repair_meter(name)
+                        cached = display_day(name, timezone, account_days.encoded, cache)
+                    writes[key] = cached
                     cold_seconds += monotonic() - display_start
                 return cached
-            if name.startswith(("meter:", "balance:")):
+            if name.startswith("meter:"):
+                try:
+                    return read_meter_payload(account_days.encoded(name))
+                except InvalidMeterCache:
+                    account_days.repair_meter(name)
+                    return read_meter_payload(account_days.encoded(name))
+            if name.startswith("balance:"):
                 key = metadata["account_prefix"] + name
             elif name.startswith(("window:", "cycle:")):
                 basis = name.rsplit(":summary", 1)[0]
@@ -271,7 +283,11 @@ def render_breakdown_report(codex_home, *, breakdown_action=None, allowance_acti
             rendered, history_nav, history_hit = render_history(connection, rendered, history_context, history_state,
                 status, timezone, sink, writes, selection_context=selection_identity,
                 requested=allowance_history != 'eager')
-    writes.update(encoded_writes)
-    store(path, status.revision, writes, history_cache=sink["quota"].__dict__.get("history_cache"), dependency=dependency)
+        source_file = snapshot_file(connection)
+    if source_file is not None:
+        store(path, status.revision, writes, history_cache=sink["quota"].__dict__.get("history_cache"),
+              dependency=dependency, source_file=source_file)
     return RenderedLedgerReport(rendered, base.ledger_revision, base.cache_hit and not cold_seconds and history_hit,
-        monotonic() - started, base.status, base.speed_navigation, nav, history_nav)
+        monotonic() - started, base.status, base.speed_navigation, nav, history_nav,
+        presentation_scope(kwargs["now"], timezone, kwargs.get("auto_transitions", True), dependency[0])
+        if allowance_history != 'eager' and dependency is not None else None)

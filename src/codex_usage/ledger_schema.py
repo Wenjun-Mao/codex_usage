@@ -10,6 +10,7 @@ from codex_usage.ledger_writer_contract import (
     admit_ledger_privacy_paths,
 )
 from codex_usage.cache_refresh_lock import validate_owned_cache_refresh_lock
+from codex_usage.ledger_snapshot_identity import LedgerFile, identify
 from codex_usage.sqlite_writer_admission import admit_sqlite_writer
 from codex_usage.sqlite_activity import operation
 
@@ -27,6 +28,7 @@ LEDGER_REVISION_KEY = "ledger_revision"
 class ReadOnlyLedgerConnection(sqlite3.Connection):
     """Marker for mode=ro handles eligible for immutable snapshot reuse."""
 
+    ledger_file: LedgerFile | None = None
 
 def configure_ledger_connection(connection: sqlite3.Connection, *, journal_mode=True) -> None:
     authorize_writer_connection(connection)
@@ -65,7 +67,11 @@ def _open_ledger_connection(
     if maintenance_cache_refresh_lock is not None:
         validate_owned_cache_refresh_lock(path, maintenance_cache_refresh_lock)
     if read_only:
-        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, factory=ReadOnlyLedgerConnection)
+        location = Path(path).absolute()
+        before = identify(location)
+        connection = sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, factory=ReadOnlyLedgerConnection)
+        if before is not None and before.matches():
+            connection.ledger_file = before
     else:
         path = admit_ledger_privacy_paths(path)
         ensure_private_directory(path.parent)
@@ -86,6 +92,8 @@ def _open_ledger_connection(
             )
             from codex_usage.allowance_window_tracking import repair_existing_tracking
             repair_existing_tracking(connection)
+            from codex_usage.allowance_usage_continuity import repair_existing_continuity
+            repair_existing_continuity(connection)
             from codex_usage.dashboard_preparation_tracking import prepare_writer
             prepare_writer(connection)
         yield connection

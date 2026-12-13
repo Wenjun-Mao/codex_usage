@@ -150,6 +150,7 @@ def test_compact_cache_key_preserves_snapshot_pricing_and_coverage(tmp_path):
     from codex_usage.allowance_index import cached_allowance_pace
     from codex_usage.ledger_schema import open_ledger
     from codex_usage.allowance_store import store_observations
+    from codex_usage.allowance_usage_continuity import publish
     import json
 
     ledger = tmp_path / "ledger.sqlite3"
@@ -157,10 +158,11 @@ def test_compact_cache_key_preserves_snapshot_pricing_and_coverage(tmp_path):
     with open_ledger(ledger) as connection:
         store_observations(connection, [point], source_key="fixture", provenance="live")
         from codex_usage.allowance_index import ALLOWANCE_REPORT_REVISION, REPORT_CACHE_FORMAT_REVISION
+        payload = {"paces": [[{"fixture": True}]], "usage_continuity": list(publish(connection))}
         connection.execute("insert into allowance_report_cache values (?,?,?,?)",
                            (4, f"p1:allowance-index-2:report-{ALLOWANCE_REPORT_REVISION}:cache-format-{REPORT_CACHE_FORMAT_REVISION}:pace-state", 1,
-                            json.dumps({"paces": [[{"fixture": True}]]})))
-        assert cached_allowance_pace(connection, revision=4, pricing_revision="p1", coverage_complete=True) == {"paces": [[{"fixture": True}]]}
+                            json.dumps(payload)))
+        assert cached_allowance_pace(connection, revision=4, pricing_revision="p1", coverage_complete=True) == payload
         for revision, pricing, coverage in ((5, "p1", True), (4, "p2", True), (4, "p1", False)):
             assert cached_allowance_pace(connection, revision=revision, pricing_revision=pricing, coverage_complete=coverage) is None
         connection.execute("drop table allowance_report_cache")

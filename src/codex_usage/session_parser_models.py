@@ -36,6 +36,7 @@ class SessionParserState:
     root_inline_replay_possible: bool = True
     history_dependencies: tuple[HistoryBoundary, ...] = ()
     history_gap_ordinal: int | None = None
+    rebound_ordinal: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,7 @@ def parser_state_to_json(state: SessionParserState) -> str:
             # Older writers reject a null digest for append and replica authority.
             "history_boundary_digest": (None if state.history_gap_ordinal is not None else state.history_boundary_digest),
             **({"history_gap_ordinal": state.history_gap_ordinal} if state.history_gap_ordinal is not None else {}),
+            **({"rebound_ordinal": state.rebound_ordinal} if state.rebound_ordinal is not None else {}),
             "root_inline_replay_possible": state.root_inline_replay_possible,
             "history_dependencies": [reference.to_dict() for reference in state.history_dependencies],
         },
@@ -107,6 +109,14 @@ def parser_state_from_json(value: str, path: Path) -> SessionParserState:
         raise ValueError("invalid checkpoint history opening gap")
     if "history_gap_ordinal" not in parsed and parsed.get("history_boundary_digest", "") is None:
         raise ValueError("missing checkpoint history opening gap")
+    rebound = parsed.get("rebound_ordinal")
+    if "rebound_ordinal" in parsed and (
+        type(rebound) is not int or root is None or root.history_base is None
+        or rebound < root.history_base.end_ordinal_exclusive
+        or (gap is not None and rebound < gap) or not isinstance(usage_value, dict)
+        or parsed.get("history_baseline_pending") is not False
+    ):
+        raise ValueError("invalid recovered checkpoint ordinal")
     if "history_dependencies" in parsed:
         reference = root.history_base if root else None
         if (reference is None and dependencies) or (reference is not None and (not dependencies or dependencies[0] != reference)):
@@ -137,6 +147,7 @@ def parser_state_from_json(value: str, path: Path) -> SessionParserState:
         root_inline_replay_possible=bool(parsed.get("root_inline_replay_possible", True)),
         history_dependencies=dependencies,
         history_gap_ordinal=gap,
+        rebound_ordinal=rebound,
     )
 
 

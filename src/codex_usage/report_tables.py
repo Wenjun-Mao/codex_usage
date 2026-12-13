@@ -12,10 +12,10 @@ from codex_usage.report_project_economics import (
 
 
 def render_aggregate_table(
-    title: str, rows: list[AggregateRow], *, section_id: str
+    title: str, rows: list[AggregateRow], *, section_id: str, incomplete: bool = False
 ) -> str:
     if not rows:
-        return _empty_table_section(title, section_id)
+        return _empty_table_section(title, section_id, incomplete)
 
     table_rows = "".join(_aggregate_row_html(row) for row in rows)
     return _table_section(
@@ -29,12 +29,12 @@ def render_aggregate_table(
     )
 
 
-def render_model_details_table(rows: list[AggregateRow]) -> str:
+def render_model_details_table(rows: list[AggregateRow], *, incomplete: bool = False) -> str:
     """Keep the model comparison compact while exposing additive event valuations."""
     title = "Model Details"
     section_id = "model-details"
     if not rows:
-        return _empty_table_section(title, section_id)
+        return _empty_table_section(title, section_id, incomplete)
     table_rows = "".join(_model_rows_html(row) for row in rows)
     return (
         _section_open(section_id) + '<h3 id="model-details-heading">Model Details</h3>'
@@ -160,9 +160,10 @@ def render_project_details_table(
     points: tuple[ProjectBreakdownPoint, ...],
     *,
     section_id: str,
+    incomplete: bool = False,
 ) -> str:
     if not points:
-        return _empty_table_section(title, section_id)
+        return _empty_table_section(title, section_id, incomplete)
 
     table_rows = "".join(_project_row_html(point) for point in points)
     return _table_section(
@@ -246,10 +247,11 @@ def _usage_cells(
     )
 
 
-def _empty_table_section(title: str, section_id: str) -> str:
+def _empty_table_section(title: str, section_id: str, incomplete: bool) -> str:
+    note = "No verified usage." if incomplete else "No usage found."
     return (
         _section_open(section_id)
-        + f'<h3>{html.escape(title)}</h3><p class="muted">No usage found.</p></section>'
+        + f'<h3>{html.escape(title)}</h3><p class="muted">{note}</p></section>'
     )
 
 

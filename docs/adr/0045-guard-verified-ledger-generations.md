@@ -44,7 +44,11 @@ occurrence, events, and source metadata promote in one transaction. A current
 parser guard mismatch aborts sync instead of promoting an unverified workset.
 The parser allows device-only transitions through its existing guarded append
 check, including a zero-tail guard validation when size is unchanged. Inode
-changes still trigger staged reconstruction.
+changes normally trigger staged reconstruction. For an owned continuation
+whose direct predecessor is absent, [ADR 0064](0064-paginated-session-accounting.md#recovering-a-replaced-continuation)
+allows reconstruction from verified parser facts and the guarded suffix.
+This still promotes a distinct ledger occurrence, never a second charge for
+the retained prefix.
 
 ## Rejected Alternatives
 

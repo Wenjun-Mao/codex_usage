@@ -14,11 +14,18 @@ export class DashboardNavigation {
   private breakdownAction?: BreakdownAction;
   private issuedEvidence?: string;
   private queryEvidence?: string;
+  private suspended = false;
   private readonly history = new AllowanceHistoryIntent();
 
   reset(forgetHistory = false): void {
     this.history.reset(forgetHistory);
     this.resetCharts();
+  }
+
+  resetCollector(): void {
+    this.reset(true);
+    this.identity = this.revision = this.issuedEvidence = this.queryEvidence = undefined;
+    this.suspend();
   }
 
   private resetCharts(): void {
@@ -29,6 +36,7 @@ export class DashboardNavigation {
   }
 
   speed(value: unknown): boolean {
+    if (this.suspended) return false;
     const state = validateSpeedNavigation(value, this.speedNavigation);
     if (!state) return false;
     this.speedState = state;
@@ -36,6 +44,7 @@ export class DashboardNavigation {
   }
 
   breakdown(value: unknown): boolean {
+    if (this.suspended) return false;
     const action = validateBreakdownNavigation(value, this.breakdownNavigation);
     if (!action) return false;
     this.breakdownAction = action;
@@ -43,8 +52,10 @@ export class DashboardNavigation {
   }
 
   allowance(value: unknown): boolean {
-    return this.history.select(value);
+    return !this.suspended && this.history.select(value);
   }
+
+  suspend(): void { this.suspended = true; }
 
   query(query: URLSearchParams, identity: string, status: AgentStatus): void {
     if (identity !== this.identity) {
@@ -72,7 +83,8 @@ export class DashboardNavigation {
     this.history.query(query);
   }
 
-  async report(client: { get<T>(path: string): Promise<T> }, query: URLSearchParams): Promise<RenderedReport> {
+  async report(client: { get<T>(path: string): Promise<T> }, query: URLSearchParams,
+    isCurrent: () => boolean = () => true): Promise<RenderedReport> {
     const fresh = new URLSearchParams(query);
     const recovered = new Set<string>();
     while (true) {
@@ -81,7 +93,7 @@ export class DashboardNavigation {
         this.verifyHistoryMode(report, fresh);
         return report;
       } catch (error) {
-        if (!(error instanceof AgentRequestError) || error.status !== 409 || !error.code || recovered.has(error.code) || !(
+        if (!isCurrent() || !(error instanceof AgentRequestError) || error.status !== 409 || !error.code || recovered.has(error.code) || !(
           (error.code === "breakdown_scope_expired" && fresh.has("breakdown_action")) ||
           (error.code === "allowance_scope_expired" && fresh.has("allowance_action")))) throw error;
         // Each server-confirmed issued domain can expire once. A calendar-only
@@ -97,6 +109,7 @@ export class DashboardNavigation {
   }
 
   accept(report: RenderedReport): void {
+    this.suspended = false;
     this.revision = report.ledger_revision;
     this.speedNavigation = report.speed_navigation;
     if (this.speedState && this.speedNavigation) this.speedState.windowStart = this.speedNavigation.window_start;

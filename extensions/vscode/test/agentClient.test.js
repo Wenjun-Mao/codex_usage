@@ -33,10 +33,11 @@ test("agent discovery authenticates health and subsequent requests", async (cont
   await fs.mkdir(data, { recursive: true });
   await fs.writeFile(path.join(data, "settings.json"), JSON.stringify({ codex_home: home }));
   const seen = [];
+  const healthStatus = { coverage: {}, ledger_revision: 10 };
   const server = http.createServer((request, response) => {
     seen.push({ url: request.url, authorization: request.headers.authorization, origin: request.headers.origin });
     response.setHeader("Content-Type", "application/json");
-    response.end(JSON.stringify(request.url === "/v1/health" ? compatibleHealth : { ready: true }));
+    response.end(JSON.stringify(request.url === "/v1/health" ? { ...compatibleHealth, status: healthStatus } : { ready: true }));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   context.after(() => server.close());
@@ -50,6 +51,9 @@ test("agent discovery authenticates health and subsequent requests", async (cont
     else process.env.CODEX_USAGE_DATA_DIR = previous;
   });
   const client = await AgentClient.discover();
+  assert.deepEqual(client.takeHealthStatus(), healthStatus);
+  assert.equal(client.takeHealthStatus(), undefined);
+  assert.equal(seen.length, 1);
   assert.deepEqual(await client.get("/v1/status"), { ready: true });
   assert.equal(seen.length, 2);
   assert.ok(seen.every((request) => request.authorization === `Bearer ${token}`));

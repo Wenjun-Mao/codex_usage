@@ -126,8 +126,8 @@ def test_format_upgrade_reuses_cached_html_and_passes_prepared_history(tmp_path)
     from codex_usage.allowance_capture_codec import decode_captures
     from test_dashboard_work_contract import breakdown_home, render
 
-    def encode_two(report):
-        encoded = json.loads(encode_report(report))
+    def encode_two(report, *, window_capture_indices=None):
+        encoded = json.loads(encode_report(report, window_capture_indices=window_capture_indices))
         encoded['captures'] = decode_captures(encoded.pop('capture_schemas'), encoded['captures'])
         encoded['format'] = 'allowance-window-references-2'
         return json.dumps(encoded)

@@ -7,9 +7,9 @@ arrives; that origin's state is rebuilt once without changing earlier states.
 """
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
-from itertools import groupby
 
 from codex_usage.allowance_models import QuotaObservation
+from codex_usage.allowance_pace_groups import group_conflict, group_contains, group_point, group_time, prepare_groups
 from codex_usage.allowance_windows import seconds
 
 
@@ -47,17 +47,23 @@ class Continuity:
 class Group:
     time: float
     point: QuotaObservation
-    members: frozenset
+    members: tuple | frozenset
     plan: str
     reset: int | None
     credits: int | None
     conflict: bool
 
     @classmethod
+    def from_compact(cls, value):
+        if not isinstance(value, QuotaObservation):
+            return value
+        return cls(seconds(value), value, (value,), value.plan, value.resets_at, value.reset_credits, False)
+
+    @classmethod
     def from_points(cls, time, points):
         if len(points) == 1:
             point = points[0]
-            return cls(time, point, frozenset(points), point.plan,
+            return cls(time, point, (point,), point.plan,
                        point.resets_at, point.reset_credits, False)
         resets = [p.resets_at for p in points if p.resets_at is not None]
         plans = {p.plan for p in points if p.plan}
@@ -86,7 +92,9 @@ class Cursor:
     reference_plan: str = ""
 
     def push(self, index, group, plan_events):
-        if any(p.used_percent >= 100 for p in group.members) and self.reported_full_at is None:
+        full = group.point.used_percent >= 100 or (len(group.members) > 1 and
+            any(p.used_percent >= 100 for p in group.members))
+        if full and self.reported_full_at is None:
             self.reported_full_at = group.time
         if group.conflict:
             self.conflicts += 1
@@ -117,7 +125,7 @@ class Cursor:
             reason = self.continuity.push(group)
         if reason:
             if reason != "observation conflict" or continuity_reason:
-                self.reported_full_at = group.time if any(p.used_percent >= 100 for p in group.members) else None
+                self.reported_full_at = group.time if full else None
             self.start, self.boundary = index, reason
             self.maximum_gap = 0
             self.corrections = 0
@@ -140,31 +148,30 @@ class Series:
 
     @classmethod
     def prepare(cls, points, plan_events, *, cache=None):
-        ordered = sorted(dict.fromkeys(points), key=lambda p: (seconds(p), p.slot))
-        groups = tuple(Group.from_points(time, list(group)) for time, group in groupby(ordered, seconds))
-        first_known = next((i for i, g in enumerate(groups) if g.plan and not g.conflict), None)
+        checkpoint = None
+        if cache is not None and points:
+            from codex_usage.allowance_pace_checkpoint import PaceCheckpoint
+            checkpoint = PaceCheckpoint(cache, points[0])
+        groups, layout = prepare_groups(points, checkpoint)
+        first_known = next((i for i, g in enumerate(groups) if g.plan and not group_conflict(g)), None)
         cursor = Cursor()
         checkpoints = []
         cycle_stats = []
         states, stats = {}, {}
-        start, checkpoint = 0, None
-        if cache is not None and groups:
-            from codex_usage.allowance_pace_checkpoint import PaceCheckpoint
-            checkpoint = PaceCheckpoint(cache, groups, first_known)
-            restored = checkpoint.restore()
+        start = 0
+        if checkpoint is not None:
+            restored = checkpoint.restore(groups, first_known)
             if restored is not None:
-                start, cursor, checkpoints, cycle_stats = restored
-                states = {state: state for state in checkpoints}
-                stats = {stat: stat for stat in cycle_stats}
+                start, cursor, checkpoints, cycle_stats, states, stats = restored
         for index in range(start, len(groups)):
-            group = groups[index]
+            group = Group.from_compact(groups[index])
             if index == first_known:
                 # The prefix's leading unknown run now has its first known
                 # endpoint. Replaying it once preserves prefix-local identity
                 # resolution, while older origins retain their unknown state.
                 cursor = Cursor(known_plan=group.plan)
                 for earlier in range(index):
-                    cursor.push(earlier, groups[earlier], plan_events)
+                    cursor.push(earlier, Group.from_compact(groups[earlier]), plan_events)
             cursor.push(index, group, plan_events)
             # Long stable runs share immutable state values, not one retained
             # tuple per reading. Origin positions and all numeric facts remain.
@@ -172,9 +179,9 @@ class Series:
             stat = (cursor.maximum_gap, cursor.corrections, cursor.reported_full_at, cursor.reference_plan)
             checkpoints.append(states.setdefault(state, state))
             cycle_stats.append(stats.setdefault(stat, stat))
-        if checkpoint is not None:
-            checkpoint.stage(cursor, checkpoints, cycle_stats)
-        return cls(tuple(g.time for g in groups), groups, tuple(checkpoints), tuple(cycle_stats))
+        if checkpoint is not None and (start < len(groups) or checkpoint.layout_changed(layout)):
+            checkpoint.stage(groups, first_known, cursor, checkpoints, cycle_stats, layout)
+        return cls(tuple(map(group_time, groups)), tuple(groups), tuple(checkpoints), tuple(cycle_stats))
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,10 +209,10 @@ class PreparedPaceEvidence:
         end = bisect_left(series.times, time)
         prior = bisect_right(series.times, time) - 1
         conflicts = series.checkpoints[prior][2] if prior >= 0 else 0
-        if end < len(series.times) and series.times[end] == time and series.groups[end].conflict:
+        if end < len(series.times) and series.times[end] == time and group_conflict(series.groups[end]):
             return None, 0, "live anchor conflict", conflicts
         if (anchor not in self.live_points or end == len(series.times) or series.times[end] != time
-                or anchor not in series.groups[end].members):
+                or not group_contains(series.groups[end], anchor)):
             return None, 0, "exact live anchor missing", conflicts
         return series, end, "", conflicts
 
@@ -215,7 +222,7 @@ class PreparedPaceEvidence:
             return [], error, conflicts
         start, boundary, conflicts = series.checkpoints[end]
         start = max(start, bisect_left(series.times, seconds(anchor) - horizon))
-        sample = [group.point for group in series.groups[start:end + 1]]
+        sample = list(map(group_point, series.groups[start:end + 1]))
         sample[-1] = anchor
         return sample, boundary, conflicts
 
@@ -226,7 +233,7 @@ class PreparedPaceEvidence:
             return CycleEvidence(None, 0, 0, 0, error, conflicts)
         start, boundary, conflicts = series.checkpoints[end]
         gap, corrections, full_at, plan = series.cycle_stats[end]
-        first = anchor if start == end else series.groups[start].point
+        first = anchor if start == end else group_point(series.groups[start])
         return CycleEvidence(first, end - start + 1, gap, corrections, boundary, conflicts, full_at, plan)
 
 

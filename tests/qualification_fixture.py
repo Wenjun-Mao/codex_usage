@@ -59,6 +59,11 @@ def visual_evidence(suite, *, hover=None):
     return result
 
 
+def runtime_evidence(target):
+    return {"runtime-preparation.json": policy.canonical({"schema": 1, "target": target,
+        "mode": "built", "reason": "unconfigured", "input_sha256": None, "seconds": 10})}
+
+
 class FixtureAPI(GitHub):
     def __init__(self, *, version="2.12.2", binding_purpose="nonpublishing", probe=False, webkit_seconds=.01):
         super().__init__()
@@ -119,9 +124,12 @@ class FixtureAPI(GitHub):
                 "cases": [{"identity": case, "outcome": "passed", "skipped": False, "todo": False} for case in identities],
                 "summaries": [{"success": True, "counts": {"tests": len(names), "passed": len(names),
                     "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "suites": 0}}]}
-            return {"package.vsix": package_bytes(gate.removeprefix("package-"), self.source["version"]),
+            files = {"package.vsix": package_bytes(gate.removeprefix("package-"), self.source["version"]),
                 "extension-tests.xml": ElementTree.tostring(xml), "extension-inventory.json": policy.canonical(inventory),
                 "collector-parallel.json": policy.canonical(collector_proof(gate.removeprefix("package-")))}
+            if gate == "package-darwin-arm64":
+                files.update(runtime_evidence("macos-package"))
+            return files
         if gate in ("metadata", "core"):
             validator = load_tool("verification.test_inventory")
             required = json.loads(validator.BASELINE.read_text())["required"]
@@ -130,8 +138,11 @@ class FixtureAPI(GitHub):
             xml = ElementTree.Element("testsuite")
             for classname, name in required:
                 ElementTree.SubElement(xml, "testcase", classname=classname, name=name)
-            return {"tests.xml": ElementTree.tostring(xml), "inventory.json": policy.canonical({"schema": 1,
+            files = {"tests.xml": ElementTree.tostring(xml), "inventory.json": policy.canonical({"schema": 1,
                 "scope": gate, "exitstatus": 0, "platform": "Linux", "collected": required})}
+            if gate == "core":
+                files.update(runtime_evidence("linux-core"))
+            return files
         suites = load_tool("run_visual_suite").SCRIPTS[gate.removeprefix("visual-")]
         files = {}
         for suite, *_ in suites:

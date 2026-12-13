@@ -62,7 +62,7 @@ def validate_saved(saved, root):
         verify_archive(source, root)
 
 
-def build(root, jobs):
+def build(root, jobs, *, isolate_bootstrap_linkage=False):
     if sys.platform == "win32":
         raise ValueError("Use a native Windows SQLite/Python build, not this POSIX builder")
     root = root.absolute()
@@ -87,6 +87,10 @@ def build(root, jobs):
     native_inputs = {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in (sqlite_source / name for name in ('sqlite3.c', 'sqlite3.h', 'sqlite3ext.h'))}
     env = dict(os.environ)
+    if isolate_bootstrap_linkage:
+        # The setup Python already loaded its libpython. Native build
+        # subprocesses must resolve their libraries without that search path.
+        env.pop("LD_LIBRARY_PATH", None)
     if sys.platform == "darwin":
         env.setdefault("MACOSX_DEPLOYMENT_TARGET", "11.0")
     prefix.mkdir(exist_ok=True)
@@ -138,10 +142,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build/sqlite-runtime")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--isolate-bootstrap-linkage", action="store_true",
+        help="Exclude the bootstrap Python library path from native compiler subprocesses")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    python = build(args.output, args.jobs)
+    python = build(args.output, args.jobs, isolate_bootstrap_linkage=args.isolate_bootstrap_linkage)
     print(f"Runtime ready: {python}")
 
 

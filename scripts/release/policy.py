@@ -88,7 +88,8 @@ def contract_files(root=ROOT):
         "macos-package-runtime.sh", "windows-build-toolchain.ps1",
         "test-windows-build-toolchain.ps1", "build-macos-arm64-exe.sh", "build-windows-exe.ps1",
         "verify_packaged_sqlite.py", "packaged_wal_smoke.py")]
-    files += ["src/codex_usage/sqlite_runtime.py"]
+    files += ["src/codex_usage/sqlite_runtime.py", ".github/workflows/qualification-runtime.yml",
+        "scripts/qualification_runtime.py", "scripts/check_qualification_runtime.py"]
     return sorted(set(files))
 
 

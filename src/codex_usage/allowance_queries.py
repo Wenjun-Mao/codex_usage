@@ -71,7 +71,7 @@ def allowance_status(connection, *, now=None):
                    o.duration_minutes, o.resets_at, o.reset_credits
             from quota_observations o join quota_provenance p using(observation_key)
             where p.source_key = ? and p.provenance = 'live'
-            order by limit_id, duration_minutes
+            order by limit_id, duration_minutes, p.rowid
         """, (f"read:{observed_read['read_id']}",))]
     stamp = observed_read["timestamp"] if observed_read else ""
     age = max(0, ((now or datetime.now(UTC)) - datetime.fromisoformat(stamp)).total_seconds()) if stamp else None
@@ -109,7 +109,7 @@ def build_allowance_report(connection, *, coverage_complete=True, status=None, p
 
 
 def _build_from_costs(connection, priced_events, *, coverage_complete=True, status=None, preparation=None,
-                      window_cache=None, include_history=True):
+                      window_cache=None, include_history=True, cost_prefix=None, window_capture_indices=None):
     """Keep the full estimator and indexed estimator on the same window path."""
     from codex_usage.allowance_preparation import AllowancePreparation
     status = allowance_status(connection) if status is None else status
@@ -130,16 +130,22 @@ def _build_from_costs(connection, priced_events, *, coverage_complete=True, stat
         return {"status": status, "credits": credits, "paces": paces, "windows": [], "qualified": [], "headline": None,
                 "headline_previous": False, "history": [],
                 "display_history": display_history(points, provenance, [], anchors, live_points=live_points)}
-    times, costs, unpriced = [], [0.0], [0]
-    for timestamp, cost, unpriced_tokens in priced_events:
-        times.append(timestamp)
-        costs.append(costs[-1] + cost)
-        unpriced.append(unpriced[-1] + unpriced_tokens)
-    fit_points = preparation.calibration_points
-    windows = _cost_windows(fit_points, provenance, times, costs, unpriced, coverage_complete,
-                            cache=window_cache, captures=preparation.captures)
     from codex_usage.allowance_cost_pace import CostPrefix, PaceReferences, calibrated_paces
-    prefix = CostPrefix(times, costs, unpriced)
+    if cost_prefix is None:
+        times, costs, unpriced = [], [0.0], [0]
+        for timestamp, cost, unpriced_tokens in priced_events:
+            times.append(timestamp)
+            costs.append(costs[-1] + cost)
+            unpriced.append(unpriced[-1] + unpriced_tokens)
+        cost_prefix = CostPrefix(times, costs, unpriced)
+    prefix = cost_prefix
+    fit_points = preparation.calibration_points
+    directory = preparation.captures if include_history else None
+    if include_history and window_capture_indices is None:
+        window_capture_indices = {}
+    windows = _cost_windows(fit_points, provenance, prefix.times, prefix.costs, prefix.unpriced, coverage_complete,
+                            cache=window_cache, captures=directory, window_capture_indices=window_capture_indices,
+                            references_only=not include_history)
     references = {}
     latest_evidence = max((datetime.fromisoformat(w["end"]).timestamp() for w in windows), default=0)
     for index, anchor in enumerate(anchors):
@@ -150,7 +156,7 @@ def _build_from_costs(connection, priced_events, *, coverage_complete=True, stat
             available = windows
             if latest_evidence > origin:
                 causal = [p for p in fit_points if p.timestamp_seconds <= origin]
-                available = _cost_windows(causal, provenance, times, costs, unpriced, coverage_complete,
+                available = _cost_windows(causal, provenance, prefix.times, prefix.costs, prefix.unpriced, coverage_complete,
                                           cache=window_cache, scope=origin, references_only=True)
             references[origin] = PaceReferences(available)
         paces[index] = calibrated_paces(prepared, anchor, paces[index], prefix, references[origin],
@@ -163,7 +169,7 @@ def _build_from_costs(connection, priced_events, *, coverage_complete=True, stat
             qualified=qualified, headline=headline, headline_previous=headline is not None and headline is not latest,
             history=allowance_history(windows)))
     history = display_history(points, provenance, windows, anchors, live_points=live_points,
-                              directory=preparation.captures,
+                              directory=directory, window_capture_indices=window_capture_indices,
                               cache=preparation.history_cache if window_cache is not None else None)
     from codex_usage.allowance_reset_economics import reset_history
     return {
@@ -173,12 +179,13 @@ def _build_from_costs(connection, priced_events, *, coverage_complete=True, stat
         "history": allowance_history(windows),
         "display_history": history,
         "reset_history": reset_history(history, live_points, anchors, windows, prefix,
-                                       coverage_complete=coverage_complete, points=preparation.captures.ordered),
+                                       coverage_complete=coverage_complete, points=directory.ordered,
+                                       window_capture_indices=window_capture_indices),
     }
 
 
 def _cost_windows(points, provenance, times, costs, unpriced, coverage_complete, *, cache=None,
-                  scope="full", references_only=False, captures=None):
+                  scope="full", references_only=False, captures=None, window_capture_indices=None):
     """Preserve the monetary estimator; optionally prepare a causal prefix."""
     windows = []
     for window in segment_windows(points):
@@ -191,9 +198,14 @@ def _cost_windows(points, provenance, times, costs, unpriced, coverage_complete,
         fitted = cache.result(window, scope, build) if cache else build()[0]
         summary = _window_summary(window, fitted, coverage_complete)
         if not references_only:
-            summary["points"] = [captures.exported(p) if captures is not None else
-                                 dict(p.to_dict(), provenance=", ".join(sorted(provenance[p])))
-                                 for p in window.points]
+            if captures is None:
+                summary["points"] = [dict(p.to_dict(), provenance=", ".join(sorted(provenance[p])))
+                                     for p in window.points]
+            else:
+                summary["points"], indices = captures.export_window(window.points)
+                if window_capture_indices is not None:
+                    # Key by summary so the references follow its final sort.
+                    window_capture_indices[id(summary)] = indices
         windows.append(summary)
     windows.sort(key=lambda w: w["end"])
     return windows
@@ -224,43 +236,57 @@ def _window_summary(window, fitted, coverage_complete):
 
 def load_quota_evidence(connection):
     """Load raw, timestamp-expanded quota evidence once for both analytics paths."""
+    from os import environ
+
     fields = tuple(QuotaObservation.__dataclass_fields__)
-    rows = connection.execute(
-        f"""select {', '.join('o.' + field for field in fields)}, o.timestamps_blob,
+    projection = f"""{', '.join('o.' + field for field in fields)}, o.timestamps_blob,
             (select json_group_array(distinct provenance) from quota_provenance p
-             where p.observation_key = o.observation_key) origins
-        from quota_observations o
-        order by o.timestamp, o.rowid"""
-    ).fetchall()
-    points = []
-    provenance = {}
-    live_points = set()
-    origin_labels = {}
-    merged_labels = {}
-    for row in rows:
-        point = QuotaObservation(*row[:len(fields)])
-        times = json.loads(zlib.decompress(row["timestamps_blob"])) if row["timestamps_blob"] else [point.timestamp]
-        encoded = row["origins"] or "[]"
-        if encoded not in origin_labels:
-            # Origin combinations repeat across history; decode each once per
-            # snapshot, independently of the exact observation/timestamp.
-            origins = json.loads(encoded)
-            sources = frozenset(_SOURCE_LABELS.get(origin, "Unknown source") for origin in origins)
-            origin_labels[encoded] = (sources or frozenset({"Unknown source"}), "live" in origins)
-        sources, is_live = origin_labels[encoded]
-        for stamp in times:
-            selected = point if stamp == point.timestamp else QuotaObservation(
-                stamp, point.limit_id, point.slot, point.plan, point.used_percent,
-                point.duration_minutes, point.resets_at, point.reset_credits)
-            points.append(selected)
-            if is_live:
-                live_points.add(selected)
-            previous = provenance.get(selected)
-            if previous is None:
-                provenance[selected] = sources
-            elif previous != sources:
-                pair = (previous, sources)
-                if pair not in merged_labels:
-                    merged_labels[pair] = previous | sources
-                provenance[selected] = merged_labels[pair]
-    return points, provenance, live_points
+             where p.observation_key = o.observation_key) origins"""
+    width = len(fields)
+
+    def merge(rows):
+        points = []
+        provenance = {}
+        live_points = set()
+        origin_labels = {}
+        merged_labels = {}
+        for row in rows:
+            point = QuotaObservation(*row[:width])
+            blob, encoded = row[width], row[width + 1] or "[]"
+            times = json.loads(zlib.decompress(blob)) if blob else [point.timestamp]
+            if encoded not in origin_labels:
+                # Origin combinations repeat across history; decode each once
+                # per snapshot, independently of the observation/timestamp.
+                origins = json.loads(encoded)
+                sources = frozenset(_SOURCE_LABELS.get(origin, "Unknown source") for origin in origins)
+                origin_labels[encoded] = (sources or frozenset({"Unknown source"}), "live" in origins)
+            sources, is_live = origin_labels[encoded]
+            for stamp in times:
+                selected = point if stamp == point.timestamp else QuotaObservation(
+                    stamp, point.limit_id, point.slot, point.plan, point.used_percent,
+                    point.duration_minutes, point.resets_at, point.reset_credits)
+                points.append(selected)
+                if is_live:
+                    live_points.add(selected)
+                previous = provenance.get(selected)
+                if previous is None:
+                    provenance[selected] = sources
+                elif previous != sources:
+                    pair = (previous, sources)
+                    if pair not in merged_labels:
+                        merged_labels[pair] = previous | sources
+                    provenance[selected] = merged_labels[pair]
+        return points, provenance, live_points
+
+    mode = environ.get("CODEX_USAGE_QUOTA_PREFIX", "1")
+    if mode in {"1", "exact"} and fields == (
+        "timestamp", "limit_id", "slot", "plan", "used_percent", "duration_minutes", "resets_at", "reset_credits",
+    ):
+        from codex_usage.allowance_plain_prefix import read
+        result = read(connection, f"""select {projection}, o.rowid from quota_observations o
+                      {{scan}} {{where}} order by o.timestamp, o.rowid""", merge, allow_journal=mode == "1")
+        if result is not None:
+            return result
+    return merge(connection.execute(
+        f"""select {projection} from quota_observations o order by o.timestamp, o.rowid"""
+    ).fetchall())

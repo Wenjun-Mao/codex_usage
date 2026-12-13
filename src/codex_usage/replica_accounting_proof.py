@@ -72,15 +72,26 @@ def load_accounting_capture(connection, physical_key, replica):
         boundary=checkpoint.state.history_boundary_digest,
         root=checkpoint.state.root_session_id, fork=checkpoint.state.root_session_is_fork,
         inline_replay=checkpoint.state.root_inline_replay_possible)
+    cached, normalized, generation = verified_usage_facts(connection, row["file_key"], checkpoint)
+    binding = capture_binding(replica)
+    binding["normalized"] = (None if generation is None else dict(id=generation["generation_id"],
+        offset=generation["captured_size"], count=generation["record_count"],
+        head=generation["head_sha256"], boundary=generation["boundary_sha256"]))
+    return AccountingCapture(row["file_key"], binding, lineage, cached,
+        normalized, generation["generation_id"] if generation is not None else None)
+
+
+def verified_usage_facts(connection, key, checkpoint):
+    """Validate ordered parser/ledger facts independently of raw resume authority."""
     rows = connection.execute("select * from usage_records where file_key=? order by record_index",
-                             (row["file_key"],)).fetchall()
+                             (key,)).fetchall()
     _complete(rows, "record_index", checkpoint.next_record_index)
     cached = tuple(fact(row_to_usage_record(item)) for item in rows)
-    if connection.execute("select 1 from image_operations where file_key=? limit 1", (row["file_key"],)).fetchone():
+    if connection.execute("select 1 from image_operations where file_key=? limit 1", (key,)).fetchone():
         raise AccountingProofError("image_accounting_requires_separate_proof")
-    generation = _generation(connection, row["file_key"])
+    generation = _generation(connection, key)
     expected = tuple(fact(record) for _, record in _resolved_generation_records(
-        connection, row["file_key"], start_record_index=0))
+        connection, key, start_record_index=0))
     normalized = expected
     if generation is not None:
         if (generation["captured_size"], generation["head_sha256"], generation["boundary_sha256"],
@@ -95,12 +106,7 @@ def load_accounting_capture(connection, physical_key, replica):
         normalized = tuple(fact(row_to_usage_record(item)) for item in normalized_rows)
         if normalized != expected:
             raise AccountingProofError("cache_normalized_facts_mismatch")
-    binding = capture_binding(replica)
-    binding["normalized"] = (None if generation is None else dict(id=generation["generation_id"],
-        offset=generation["captured_size"], count=generation["record_count"],
-        head=generation["head_sha256"], boundary=generation["boundary_sha256"]))
-    return AccountingCapture(row["file_key"], binding, lineage, cached,
-        normalized, generation["generation_id"] if generation is not None else None)
+    return cached, normalized, generation
 
 
 def dominant_capture(captures):

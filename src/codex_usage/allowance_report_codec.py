@@ -15,7 +15,7 @@ def _index(value, size, label):
     return value
 
 
-def encode_report(report):
+def encode_report(report, *, window_capture_indices=None):
     windows = report["windows"]
     positions = {id(window): index for index, window in enumerate(windows)}
 
@@ -33,26 +33,17 @@ def encode_report(report):
         data[field] = [reference(window) for window in report[field]]
     data["headline"] = reference(report["headline"])
     history = report.get("display_history")
-    captures = list(history["captures"]) if history is not None else []
-    capture_positions = None
-    object_positions = {id(point): index for index, point in enumerate(captures)}
-
-    def point_reference(point):
-        nonlocal capture_positions
-        if id(point) in object_positions:
-            return object_positions[id(point)]
-        key = _point_key(point)
-        if capture_positions is None:
-            capture_positions = {_point_key(p): i for i, p in enumerate(captures)}
-        if key not in capture_positions:
-            if history is not None:
-                raise ValueError("Allowance window capture outside display history")
-            capture_positions[key] = len(captures)
-            captures.append(point)
-        return capture_positions[key]
+    if window_capture_indices is None:
+        captures = list(history["captures"]) if history is not None else []
+        window_capture_indices = _window_references(windows, captures, allow_append=history is None)
+    else:
+        if history is None:
+            raise ValueError("Canonical allowance capture references require display history")
+        captures = history["captures"]
+        _validate_window_references(windows, captures, window_capture_indices)
 
     data["windows"] = [dict({key: value for key, value in window.items() if key != "points"},
-                            point_indices=[point_reference(point) for point in window["points"]])
+                            point_indices=window_capture_indices[id(window)])
                        for window in windows]
     if history is not None:
         data["display_history"] = {key: value for key, value in history.items() if key != "captures"}
@@ -64,6 +55,38 @@ def encode_report(report):
     schemas, rows = encode_captures(captures)
     return json.dumps({"format": REPORT_FORMAT, "capture_schemas": schemas,
                        "captures": rows, "report": data})
+
+
+def _window_references(windows, captures, *, allow_append):
+    capture_positions = None
+    object_positions = {id(point): index for index, point in enumerate(captures)}
+
+    def point_reference(point):
+        nonlocal capture_positions
+        if id(point) in object_positions:
+            return object_positions[id(point)]
+        key = _point_key(point)
+        if capture_positions is None:
+            capture_positions = {_point_key(p): i for i, p in enumerate(captures)}
+        if key not in capture_positions:
+            if not allow_append:
+                raise ValueError("Allowance window capture outside display history")
+            capture_positions[key] = len(captures)
+            captures.append(point)
+        return capture_positions[key]
+
+    return {id(window): [point_reference(point) for point in window["points"]] for window in windows}
+
+
+def _validate_window_references(windows, captures, references):
+    size = len(captures)
+    for window in windows:
+        indices = references.get(id(window))
+        points = window["points"]
+        if (not isinstance(indices, list) or len(indices) != len(points)
+                or any(type(index) is not int or not 0 <= index < size or captures[index] is not point
+                       for point, index in zip(points, indices))):
+            raise ValueError("Invalid canonical allowance window capture references")
 
 
 def decode_report(payload):
@@ -81,20 +104,21 @@ def decode_report(payload):
         if format_id != REPORT_FORMAT and (not isinstance(captures, list)
                 or len({_point_key(p) for p in captures}) != len(captures)):
             raise ValueError("Invalid or duplicate allowance captures")
-        used = set()
+        used = None if "display_history" in report else set()
         for item in windows:
             if "points" in item or not isinstance(item.get("point_indices"), list):
                 raise ValueError("Invalid allowance window capture references")
             refs = [_index(index, len(captures), "capture") for index in item.pop("point_indices")]
             if len(refs) != len(set(refs)):
                 raise ValueError("Duplicate allowance window capture reference")
-            used.update(refs)
+            if used is not None:
+                used.update(refs)
             item["points"] = [captures[index] for index in refs]
         if "display_history" in report:
             if "captures" in report["display_history"]:
                 raise ValueError("Duplicated allowance capture storage")
             report["display_history"]["captures"] = captures
-        elif used != set(range(len(captures))):
+        elif len(used) != len(captures):
             raise ValueError("Unowned allowance capture")
         if "reset_history" in report:
             if "captures" in report["reset_history"]:
@@ -114,17 +138,13 @@ def decode_report(payload):
 
 
 def _validate_display_history(report, field="display_history"):
-    """Display references own raw captures and fits exactly once, not copies."""
+    """Every capture and fit belongs to exactly one owner in each history."""
     history = report.get(field)
     if history is None:
         return
 
-    def indices(values, size):
-        if not isinstance(values, list) or any(type(index) is not int or not 0 <= index < size for index in values):
-            raise ValueError("Invalid allowance display reference")
-        return values
-
-    captures, fits = [], list(indices(history["cross_boundary_fit_indices"], len(report["windows"])))
+    captures, fits = bytearray(len(history["captures"])), bytearray(len(report["windows"]))
+    _claim_display_references(fits, history["cross_boundary_fit_indices"])
     for fragment in history["periods"] + history["uncertain"]:
         for edge, reason in (("reset_opening", "boundary"), ("reset_closure", "ended_by")):
             boundary = fragment.get(edge)
@@ -138,8 +158,8 @@ def _validate_display_history(report, field="display_history"):
                            for key in ("earliest", "latest"))
                     or boundary["earliest"] > boundary["latest"]):
                 raise ValueError("Invalid allowance reset boundary")
-        captures.extend(indices(fragment["capture_indices"], len(history["captures"])))
-        fits.extend(indices(fragment["fit_indices"], len(report["windows"])))
+        _claim_display_references(captures, fragment["capture_indices"])
+        _claim_display_references(fits, fragment["fit_indices"])
     if field == "reset_history":
         series = defaultdict(list)
         for period in history["periods"]:
@@ -172,5 +192,17 @@ def _validate_display_history(report, field="display_history"):
             ordered = sorted(periods, key=lambda p: (p["start"], p["end"]))
             if any(before["end"] > after["start"] for before, after in zip(ordered, ordered[1:])):
                 raise ValueError("Overlapping reset periods")
-    if sorted(captures) != list(range(len(history["captures"]))) or sorted(fits) != list(range(len(report["windows"]))):
+    if 0 in captures or 0 in fits:
         raise ValueError("Allowance display references must have exactly one owner")
+
+
+def _claim_display_references(seen, values):
+    if not isinstance(values, list):
+        raise ValueError("Invalid allowance display reference")
+    size = len(seen)
+    for index in values:
+        if type(index) is not int or not 0 <= index < size:
+            raise ValueError("Invalid allowance display reference")
+        if seen[index]:
+            raise ValueError("Allowance display references must have exactly one owner")
+        seen[index] = 1

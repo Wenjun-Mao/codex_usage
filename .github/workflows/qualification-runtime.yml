@@ -1,0 +1,48 @@
+name: Qualification dependency runtime
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codex-usage-runtime-producer-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Clean runtime (${{ matrix.target }})
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-core
+            os: ubuntu-latest
+          - target: macos-package
+            os: macos-26
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/qualification-tools
+      - name: Build the pinned dependency runtime on a clean runner
+        id: runtime
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python -B scripts/qualification_runtime.py produce --target "$TARGET" --output "$RUNNER_TEMP/runtime.tar.gz"
+      - name: Upload immutable runtime dependency archive
+        id: bundle
+        uses: actions/upload-artifact@v6
+        with:
+          name: qualification-runtime-${{ matrix.target }}-r${{ github.run_id }}-a${{ github.run_attempt }}-i${{ steps.runtime.outputs.input_sha256 }}
+          path: ${{ runner.temp }}/runtime.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report independent pin after reviewing the producer
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
+          ARTIFACT_SHA256: ${{ steps.bundle.outputs.artifact-digest }}
+        run: printf '%s runtime pin %s:%s\n' "$TARGET" "$ARTIFACT_ID" "$ARTIFACT_SHA256" >> "$GITHUB_STEP_SUMMARY"

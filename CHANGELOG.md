@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 2.14.0 - 2026-12-12
+
+- Speed up Capture Usage and allowance history by avoiding duplicate reports
+  and reusing verified accounting work. Keep the last verified view visible
+  during a refresh when its scope still matches.
+- Recover verifiable usage after a session history file is replaced, even
+  when an earlier page is missing. Count each event once and flag gaps
+  where the collector cannot verify the history.
+- Keep model names readable in narrow breakdown tooltips by wrapping long
+  values onto the next line.
+
 ## 2.13.10 - 2026-12-11
 
 - Add GPT-6.3 Astra with launch-date Standard API-equivalent pricing, including

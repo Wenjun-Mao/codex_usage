@@ -223,6 +223,7 @@ def test_partial_reset_cached_read_then_capture_recovers_tracking(ledger, table)
 def test_first_install_retains_independent_price_index(ledger):
     # Simulate a pre-feature ledger with valid event prices and no fits/tracking.
     with sqlite3.connect(ledger) as connection:
+        from codex_usage.allowance_usage_continuity import INSTALLED_KEY, TABLE, definitions
         from codex_usage.ledger_writer_contract import authorize_cache_connection
         authorize_cache_connection(connection)
         costs = connection.execute("select * from allowance_event_costs order by event_id").fetchall()
@@ -231,6 +232,10 @@ def test_first_install_retains_independent_price_index(ledger):
             connection.execute("drop trigger " + name)
         for name in ("cache", "dirty", "tracking"):
             connection.execute("drop table allowance_window_" + name)
+        for name in definitions():
+            connection.execute(f"drop trigger {name}")
+        connection.execute(f"drop table {TABLE}")
+        connection.execute("delete from ledger_meta where key=?", (INSTALLED_KEY,))
         connection.execute("delete from allowance_report_cache")
     with patch("codex_usage.allowance_index.estimate_cost", side_effect=AssertionError("First installation repriced history")):
         assert compare(ledger)[1]

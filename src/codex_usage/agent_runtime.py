@@ -4,6 +4,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable
 
@@ -248,12 +249,22 @@ class CodexUsageAgent:
         ).to_dict()
 
     def status_payload(self) -> dict[str, object]:
+        from codex_usage.aggregation import resolve_timezone
+        # Invalid settings remain inspectable and reparable through status.
+        settings = self.settings
+        try:
+            timezone = resolve_timezone(settings.timezone)
+        except ValueError:
+            clock = None
+        else:
+            clock = (datetime.now(UTC), timezone, settings.auto_project_transitions)
         payload = runtime_status_payload(
             self.codex_home,
             self.descriptor,
             capture_running=self._capture_is_running(),
             next_capture_seconds=self._schedule.seconds_until_due(self._clock()),
             dirty_paths=len(self._dirty_paths.snapshot()),
+            report_clock=clock,
         )
         if self._storage_maintenance is not None:
             payload["storage_maintenance"] = self._storage_maintenance.status()

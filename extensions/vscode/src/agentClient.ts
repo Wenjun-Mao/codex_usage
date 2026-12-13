@@ -2,6 +2,8 @@ import * as fs from "fs/promises";
 import * as http from "http";
 import * as os from "os";
 import * as path from "path";
+import { createHash } from "crypto";
+import type { AgentStatus } from "./types";
 
 const API_VERSION = 1;
 const ACCOUNTING_CAPABILITY = "physical-lineage-accounting-v2";
@@ -45,6 +47,8 @@ export class AgentRequestError extends Error {
 }
 
 export class AgentClient {
+  private healthStatus?: AgentStatus;
+  private replacementIdentity?: string;
   private constructor(
     private descriptor: AgentDescriptor,
     private readonly descriptorPath: string,
@@ -68,11 +72,24 @@ export class AgentClient {
   }
 
   post<T>(requestPath: string, body: Record<string, unknown> = {}): Promise<T> {
+    if (this.replacementIdentity !== undefined) {
+      return Promise.reject(new AgentUnavailableError("Collector identity changed before the write."));
+    }
     return this.request<T>("POST", requestPath, body);
   }
 
   get processId(): number {
     return this.descriptor.pid;
+  }
+
+  dashboardIdentity(): string {
+    return this.replacementIdentity ?? dashboardIdentity(this.descriptor);
+  }
+
+  takeHealthStatus(): AgentStatus | undefined {
+    const status = this.healthStatus;
+    this.healthStatus = undefined;
+    return status;
   }
 
   get processOwner(): "background" | "transient" | undefined {
@@ -93,6 +110,10 @@ export class AgentClient {
   }
 
   private async requestReadWithRetry<T>(requestPath: string): Promise<T> {
+    if (this.replacementIdentity !== undefined) {
+      await this.refreshDescriptor();
+      return this.request<T>("GET", requestPath);
+    }
     try {
       return await this.request<T>("GET", requestPath);
     } catch (error) {
@@ -104,9 +125,13 @@ export class AgentClient {
 
   private async refreshDescriptor(): Promise<void> {
     const descriptor = await readDescriptor(this.descriptorPath, this.descriptor.codex_home);
+    this.replacementIdentity = dashboardIdentity(descriptor);
+    this.healthStatus = undefined;
     const replacement = new AgentClient(descriptor, this.descriptorPath);
     await replacement.verifyHealth();
     this.descriptor = descriptor;
+    this.replacementIdentity = undefined;
+    this.healthStatus = replacement.healthStatus;
   }
 
   private async verifyHealth(): Promise<void> {
@@ -120,6 +145,10 @@ export class AgentClient {
       // Incompatibility is not unavailability: the supervisor must not launch
       // another writer or change settings when an older collector is healthy.
       throw new AgentIncompatibleError();
+    }
+    if (isRecord(health.status) && isRecord(health.status.coverage)
+        && Number.isSafeInteger(health.status.ledger_revision)) {
+      this.healthStatus = health.status as unknown as AgentStatus;
     }
   }
 
@@ -181,6 +210,11 @@ export class AgentClient {
       request.end();
     });
   }
+}
+
+function dashboardIdentity(descriptor: AgentDescriptor): string {
+  const { pid, codex_home, port, token } = descriptor;
+  return createHash("sha256").update(JSON.stringify([pid, codex_home, port, token])).digest("hex");
 }
 
 export async function resolveCodexHome(environment: NodeJS.ProcessEnv = process.env): Promise<string> {

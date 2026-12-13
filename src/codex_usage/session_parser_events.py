@@ -50,6 +50,29 @@ def parse_json_line(raw_line: str | bytes) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def decode_session_row(
+    raw: bytes, *, unterminated: bool, recovered: bool
+) -> tuple[dict[str, Any] | None, datetime | None]:
+    """A bad recovery row must leave the preceding verified slice publishable."""
+    try:
+        row = parse_json_line(raw.decode("utf-8"))
+        if row is None:
+            return None, None
+        stamp = row.get("timestamp")
+        if recovered and isinstance(stamp, bool):
+            return None, None
+        return row, parse_timestamp(stamp)
+    except UnicodeDecodeError as error:
+        if recovered or (unterminated and error.reason == "unexpected end of data" and error.end == len(raw)):
+            return None, None
+        raise
+    except (OverflowError, OSError, ValueError):
+        # Oversized JSON integers and timestamps outside the platform range.
+        if recovered:
+            return None, None
+        raise
+
+
 def extract_repo_path_candidates(
     payload: dict[str, Any],
     timestamp: datetime | None,

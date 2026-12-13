@@ -160,7 +160,9 @@ def test_lazy_display_write_rejects_capture_advancement(tmp_path, bump_revision)
             if bump_revision:
                 increment_ledger_revision(writer)
             else:
-                writer.execute("update quota_observations set used_percent=used_percent+0.01")
+                # Include the saturated sample without exceeding the input
+                # domain, so a correct refresh can still validate the result.
+                writer.execute("update quota_observations set used_percent=used_percent-0.01")
             writer.commit()
         return data
     with patch.object(reports, "display_day", advancing):
@@ -170,6 +172,21 @@ def test_lazy_display_write_rejects_capture_advancement(tmp_path, bump_revision)
         assert not connection.execute("select 1 from rendered_reports where cache_key like '%:meter-display:2026-10-08'").fetchone()
     current = render(tmp_path, "yesterday")
     assert (current.ledger_revision > pinned.ledger_revision) == bump_revision
+    assert current.breakdown_navigation["scope"] != pinned.breakdown_navigation["scope"]
+    if not bump_revision:
+        assert current.html != pinned.html
+        with pytest.raises(reports.BreakdownScopeExpired):
+            render(tmp_path, breakdown_action=json.dumps(first.breakdown_navigation["actions"][0]))
+
+
+def test_same_revision_invalid_point_cannot_hide_behind_a_previous_fit(tmp_path):
+    path = breakdown_home(tmp_path, extended=True)
+    render(tmp_path)
+    with open_ledger(path) as writer:
+        writer.execute("update quota_observations set used_percent=used_percent+0.01")
+        writer.commit()
+    with pytest.raises(ValueError, match="Invalid reset-period totals"):
+        render(tmp_path)
 
 
 def test_display_cache_shared_across_projects_ranges_but_not_timezones(tmp_path):

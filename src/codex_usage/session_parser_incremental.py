@@ -16,7 +16,6 @@ from codex_usage.image_capture_models import CapturedImageOperation, ImageCaptur
 from codex_usage.image_models import ImageOutcome
 from codex_usage.models import (
     SessionMetadata,
-    TokenUsage,
     UsageRecord,
 )
 from codex_usage.session_generation_models import (
@@ -27,6 +26,7 @@ from codex_usage.session_parser_models import (
     SessionParserState,
 )
 from codex_usage.session_parser_safety import (
+    AppendCheckpointMismatch,
     digest_range as _digest_range,
     validate_append_checkpoint as _validate_append_checkpoint,
 )
@@ -35,9 +35,8 @@ from codex_usage.session_parser_events import (
     extract_effort as _extract_effort,
     extract_model as _extract_model,
     extract_repo_path_candidates as _extract_repo_path_candidates,
-    parse_json_line as _parse_json_line,
+    decode_session_row,
     parse_session_metadata as _parse_session_metadata,
-    parse_timestamp,
 )
 from codex_usage.session_chunk_reader import read_candidate_row, RecoveryRowBudgetExceeded
 from codex_usage.session_row_relevance import (
@@ -58,7 +57,8 @@ from codex_usage.session_history import (
     HistorySource, inline_replay_possible, resolve_baseline, validate_page_metadata,
 )
 from codex_usage.session_history_models import PaginatedHistoryError
-from codex_usage.session_history_gap import observe_gap_counter, opening_baseline
+from codex_usage.session_history_gap import opening_baseline
+from codex_usage.session_usage_counters import UsageCounters
 from codex_usage.session_usage_record import usage_record
 from codex_usage.session_project_identity import ParseProjectIdentity
 
@@ -91,12 +91,14 @@ def _parse_session_chunk(
     strict_byte_budget: bool = False,
     history_sources: tuple[HistorySource, ...] = (),
     allow_missing_history: bool = False,
+    guard_replay: bool = False,
 ) -> _ParsedChunk:
     metadata = initial_state.metadata
     root_metadata = initial_state.root_metadata
     records: list[UsageRecord] = []
     candidates: list[RawRepoPathCandidate] = []
-    previous_usage = initial_state.previous_usage
+    counters = UsageCounters(initial_state.previous_usage, initial_state.history_baseline_pending,
+                             initial_state.history_gap_ordinal, initial_state.rebound_ordinal)
     root_session_id = initial_state.root_session_id
     root_session_is_fork = initial_state.root_session_is_fork
     root_inline_replay_possible = initial_state.root_inline_replay_possible
@@ -109,10 +111,8 @@ def _parse_session_chunk(
     image_capture = initial_state.image_capture
     speed = SpeedParser(initial_state.speed_state)
     row_drain = initial_state.row_drain
-    history_baseline_pending = initial_state.history_baseline_pending
     history_boundary_digest = initial_state.history_boundary_digest
     history_dependencies = initial_state.history_dependencies
-    history_gap_ordinal = initial_state.history_gap_ordinal
     image_operations = []
     quota_points = []
     bytes_read = 0
@@ -163,6 +163,9 @@ def _parse_session_chunk(
                 raw_line, complete_line, row_bytes, relevance = row.raw, row.complete, row.bytes_read, row.relevance
                 bytes_read += row_bytes
                 line_end = handle.tell()
+                unterminated_tail = line_end == captured_stop and not complete_line
+                if unterminated_tail and counters.rebound_ordinal is not None:
+                    break
                 if row.drain_state or row.projection is not None:
                     if relevance == "bounded" and not row_drain:
                         image_capture, operations, found = capture_bounded_payload(
@@ -175,44 +178,46 @@ def _parse_session_chunk(
                         speed.observe_projection(*row.projection, current_model, current_turn_id)
                     checkpoint_offset = line_end
                     continue
-                unterminated_tail = line_end == captured_stop and not complete_line
                 # A definitively irrelevant row is safe to checkpoint even when the
                 # source has not written a trailing newline. Its discriminator cannot
                 # become relevant by appending more payload bytes.
                 if relevance == "irrelevant":
                     checkpoint_offset = line_end
                     continue
-                if relevance == "timing":
+                if relevance == "timing" and counters.rebound_ordinal is None:
                     speed.observe_prefix(raw_line, current_model, current_turn_id)
                     checkpoint_offset = line_end
                     continue
-                try:
-                    decoded_line = raw_line.decode("utf-8")
-                except UnicodeDecodeError as exc:
-                    if (
-                        unterminated_tail
-                        and exc.reason == "unexpected end of data"
-                        and exc.end == len(raw_line)
-                    ):
-                        handle.seek(line_start)
-                        break
-                    raise
-                obj = _parse_json_line(decoded_line)
+                obj, event_timestamp = decode_session_row(
+                    raw_line, unterminated=unterminated_tail, recovered=counters.rebound_ordinal is not None
+                )
                 if obj is None:
                     if unterminated_tail:
                         handle.seek(line_start)
                         break
+                    if counters.rebound_ordinal is not None and records:
+                        break
+                    counters.malformed()
                     checkpoint_offset = line_end
                     speed.dirty()
-                    if history_gap_ordinal is not None:
-                        previous_usage = None
                     continue
 
-                event_timestamp = parse_timestamp(obj.get("timestamp"))
                 event_type = obj.get("type")
                 payload = (
                     obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
                 )
+                if counters.rebound_ordinal is not None:
+                    try:
+                        admitted, delta = counters.admit_recovered(obj, payload, event_timestamp)
+                    except AppendCheckpointMismatch:
+                        # Leave the bad row pending. A subsequent slice starts
+                        # there and cannot advance until the evidence is repaired.
+                        if records:
+                            break
+                        raise
+                    if not admitted:
+                        checkpoint_offset = line_end
+                        continue
                 speed.observe(obj, current_model, current_turn_id)
 
                 if event_type == "session_meta":
@@ -230,12 +235,14 @@ def _parse_session_chunk(
                             baseline = opening_baseline(metadata, history_sources, resolve_baseline,
                                                         allow_missing=allow_missing_history)
                             if baseline is None:
-                                history_gap_ordinal = metadata.history_base.end_ordinal_exclusive
+                                counters.gap_ordinal = metadata.history_base.end_ordinal_exclusive
                                 history_dependencies = (metadata.history_base,)
                             else:
-                                previous_usage = baseline.usage
+                                counters.previous = baseline.usage
                                 bytes_read += baseline.bytes_read
-                                history_baseline_pending = True
+                                counters.baseline_pending = not guard_replay
+                                if guard_replay:
+                                    counters.rebound_ordinal = metadata.history_base.end_ordinal_exclusive
                                 history_boundary_digest = baseline.boundary_digest
                                 history_dependencies = baseline.dependencies
                             # Paginated inheritance is external, unlike legacy inline replay.
@@ -350,29 +357,9 @@ def _parse_session_chunk(
                     checkpoint_offset = line_end
                     continue
 
-                if history_gap_ordinal is not None:
-                    prior = previous_usage
-                    previous_usage, history_gap_ordinal, recovered = observe_gap_counter(
-                        info.get("total_token_usage"), obj.get("ordinal"), history_gap_ordinal, prior)
-                    if recovered is None or event_timestamp is None:
-                        if previous_usage != prior or previous_usage is None or event_timestamp is None:
-                            speed.dirty()
-                        checkpoint_offset = line_end
-                        continue
-                    total_usage = previous_usage
-                else:
-                    total_usage = TokenUsage.from_mapping(info.get("total_token_usage"))
-                if history_baseline_pending:
-                    if any(total_usage.to_dict()[key] < previous_usage.to_dict()[key]
-                           for key in total_usage.__dataclass_fields__):
-                        raise PaginatedHistoryError("paginated_history_counter_precedes_baseline")
-                    history_baseline_pending = False
-                if previous_usage and any(total_usage.to_dict()[k] < previous_usage.to_dict()[k] for k in ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")):
-                    if speed.matched is not None:
-                        speed.matched["reason"] = "nonmonotonic_usage"
-                had_previous_usage = previous_usage is not None
-                delta = recovered if history_gap_ordinal is not None else total_usage.positive_delta(previous_usage)
-                previous_usage = total_usage
+                had_previous_usage = counters.previous is not None
+                if counters.rebound_ordinal is None:
+                    delta = counters.observe(info["total_token_usage"], obj.get("ordinal"), event_timestamp, speed)
                 if delta is None:
                     checkpoint_offset = line_end
                     continue
@@ -434,7 +421,7 @@ def _parse_session_chunk(
             state = SessionParserState(
                 metadata=metadata,
                 root_metadata=root_metadata,
-                previous_usage=previous_usage,
+                previous_usage=counters.previous,
                 root_session_id=root_session_id,
                 root_session_is_fork=root_session_is_fork,
                 counted_root_fork_usage=counted_root_fork_usage,
@@ -446,11 +433,12 @@ def _parse_session_chunk(
                 image_capture=image_capture,
                 speed_state=speed.state,
                 row_drain=row_drain,
-                history_baseline_pending=history_baseline_pending,
+                history_baseline_pending=counters.baseline_pending,
                 history_boundary_digest=history_boundary_digest,
                 root_inline_replay_possible=root_inline_replay_possible,
                 history_dependencies=history_dependencies,
-                history_gap_ordinal=history_gap_ordinal,
+                history_gap_ordinal=counters.gap_ordinal,
+                rebound_ordinal=counters.rebound_ordinal,
             )
             head_sha256, head_bytes = _digest_range(
                 handle, 0, min(CHECKPOINT_DIGEST_BYTES, checkpoint_offset)

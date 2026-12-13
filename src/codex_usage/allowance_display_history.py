@@ -135,13 +135,14 @@ def _segment(points, positions, *, cache=None, lane=None, ordered=None):
                     owners[point] = fragment
                 fragment["next_reset"] = (continuity.reset if continuity.reset is not None
                                           and continuity.reset > time else None)
-        if checkpoint is not None:
+        if checkpoint is not None and start < len(timeline):
             checkpoint.stage(limit_fragments, active, previous_identity, known_plan, tainted)
         fragments.extend(limit_fragments)
     return fragments, owners
 
 
-def display_history(points, provenance, windows, anchors, *, live_points=None, directory=None, cache=None):
+def display_history(points, provenance, windows, anchors, *, live_points=None, directory=None, cache=None,
+                    window_capture_indices=None):
     """Display authority never changes monetary segmentation or fit facts."""
     from codex_usage.allowance_display_authority import source_aware_fragments
     from codex_usage.allowance_captures import CaptureDirectory
@@ -163,15 +164,20 @@ def display_history(points, provenance, windows, anchors, *, live_points=None, d
     for identity, resets in current_resets.items():
         by_identity[identity]["next_reset"] = next(iter(resets)) if len(resets) == 1 else None
     cross_boundary = []
-    exported_owners = {id(capture): id(owners[point])
-                       for point, capture in zip(ordered, captures, strict=True)}
-    def owner_id(point):
-        if id(point) in exported_owners:
-            return exported_owners[id(point)]
-        return id(owners[QuotaObservation(**{key: point[key] for key in QuotaObservation.__dataclass_fields__})])
+    if window_capture_indices is None:
+        exported_owners = {id(capture): id(owners[point])
+                           for point, capture in zip(ordered, captures, strict=True)}
+
+        def owner_id(point):
+            if id(point) in exported_owners:
+                return exported_owners[id(point)]
+            return id(owners[QuotaObservation(**{key: point[key] for key in QuotaObservation.__dataclass_fields__})])
 
     for index, window in enumerate(windows):
-        fit_owners = {owner_id(point) for point in window["points"]}
+        if window_capture_indices is None:
+            fit_owners = {owner_id(point) for point in window["points"]}
+        else:
+            fit_owners = {id(owners[ordered[i]]) for i in window_capture_indices[id(window)]}
         if len(fit_owners) == 1:
             by_identity[next(iter(fit_owners))]["fit_indices"].append(index)
         else:

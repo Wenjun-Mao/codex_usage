@@ -64,13 +64,19 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/qualification-tools
-      - name: Prepare pinned official SQLite test runtime
+      - name: Restore or build pinned official SQLite test runtime
+        shell: bash
+        env:
+          CODEX_USAGE_RUNTIME_ARTIFACT_PIN: ${{ vars.QUALIFICATION_RUNTIME_LINUX }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python -B scripts/qualification_runtime.py prepare --target linux-core
+          --output output/qualification/core/runtime-preparation.json
+      - name: Sync locked dependencies and verify official SQLite test runtime
         shell: bash
         run: |
-          runtime="$GITHUB_WORKSPACE/build/sqlite-runtime-core"
+          runtime="$GITHUB_WORKSPACE/build/sqlite-runtime-qualified"
           environment="$GITHUB_WORKSPACE/build/core-test-venv"
-          uv run --isolated --no-project --no-python-downloads --python 3.13 python \
-            scripts/build_sqlite_runtime.py --output "$runtime"
           export LD_LIBRARY_PATH="$runtime/install/lib"
           UV_PROJECT_ENVIRONMENT="$environment" uv sync --locked \
             --python "$runtime/install/bin/python3.13" --all-groups
@@ -123,15 +129,28 @@ jobs:
       - name: Install locked companion dependencies
         working-directory: extensions/vscode
         run: npm ci
-      - name: Complete extension tests and build matching collector/VSIX
+      - name: Complete extension tests
+        working-directory: extensions/vscode
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: npm run test:qualification -- "../../output/qualification/package-$TARGET/extension-tests.xml"
+      - name: Restore or build pinned macOS package runtime
+        if: matrix.target == 'darwin-arm64'
+        shell: bash
+        env:
+          CODEX_USAGE_RUNTIME_ARTIFACT_PIN: ${{ vars.QUALIFICATION_RUNTIME_MACOS }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python -B scripts/qualification_runtime.py prepare --target macos-package
+          --output output/qualification/package-darwin-arm64/runtime-preparation.json
+      - name: Build matching collector and VSIX
         working-directory: extensions/vscode
         shell: bash
         env:
           PACKAGE_SCRIPT: ${{ matrix.script }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          npm run test:qualification -- "../../output/qualification/package-$TARGET/extension-tests.xml"
-          npm run "$PACKAGE_SCRIPT"
+          CODEX_USAGE_QUALIFICATION_RUNTIME: ${{ matrix.target == 'darwin-arm64' && '1' || '' }}
+        run: npm run "$PACKAGE_SCRIPT"
       - name: Verify archive and disposable legacy handoff
         shell: bash
         env:

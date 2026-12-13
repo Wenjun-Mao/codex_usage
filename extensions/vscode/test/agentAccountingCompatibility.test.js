@@ -123,17 +123,21 @@ test("failed descriptor refresh never adopts the incompatible collector for late
   const current = await fixture(context, health);
   const replacement = await fixture(context, { ok: true, api_version: 1 });
   const client = await AgentClient.discoverAt(current.home);
+  const currentIdentity = client.dashboardIdentity();
   await current.close();
   await fs.writeFile(current.descriptorPath, JSON.stringify({
     ...replacement.descriptor, codex_home: current.home, pid: process.pid + 1,
   }));
 
   await assert.rejects(client.get("/v1/status"), error => error instanceof AgentIncompatibleError);
+  assert.notEqual(client.dashboardIdentity(), currentIdentity);
   assert.equal(client.processId, process.pid);
   await assert.rejects(client.post("/v1/capture"), AgentUnavailableError);
   assert.deepEqual(replacement.calls.map(call => call.path), ["/v1/health"]);
   assert.equal(replacement.calls[0].token, `Bearer ${replacement.descriptor.token}`);
   assert.equal(client.descriptor.port, current.descriptor.port);
+  await assert.rejects(client.get("/v1/status"), AgentIncompatibleError);
+  assert.deepEqual(replacement.calls.map(call => call.path), ["/v1/health", "/v1/health"]);
 });
 
 for (const failure of ["transport", "malformed health", "malformed descriptor", "descriptor API"]) {

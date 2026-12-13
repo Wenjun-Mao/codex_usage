@@ -6,23 +6,23 @@ from codex_usage.report_view import ReportViewModel
 
 
 def render_temporal_chart(
-    view_model: ReportViewModel, range_name: str, *, use_period_trend: bool = False
+    view_model: ReportViewModel, range_name: str, *, use_period_trend: bool = False, incomplete: bool = False
 ) -> str:
     if range_name in {"today", "yesterday"}:
         return ""
 
     details = render_aggregate_table(
-        "Daily Details", view_model.daily_rows, section_id="daily-details"
+        "Daily Details", view_model.daily_rows, section_id="daily-details", incomplete=incomplete
     )
     if range_name != "all" and not use_period_trend:
-        chart = render_daily_cost_svg(view_model.daily_points)
+        chart = render_daily_cost_svg(view_model.daily_points, incomplete=incomplete)
         return _chart_section("Daily Cost Trend", chart, details)
 
     weekly_chart = render_daily_cost_svg(
-        view_model.weekly_points, title="Weekly API-equivalent cost trend"
+        view_model.weekly_points, title="Weekly API-equivalent cost trend", incomplete=incomplete
     )
     monthly_chart = render_daily_cost_svg(
-        view_model.monthly_points, title="Monthly API-equivalent cost trend"
+        view_model.monthly_points, title="Monthly API-equivalent cost trend", incomplete=incomplete
     )
     return (
         '<section class="section all-history-cost-trend" data-report-section="daily-cost">'

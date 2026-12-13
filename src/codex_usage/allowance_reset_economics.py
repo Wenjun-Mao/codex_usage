@@ -12,7 +12,8 @@ def _cost(prefix, start, end):
     return prefix.costs[right]-prefix.costs[left], prefix.unpriced[right]-prefix.unpriced[left]
 
 
-def reset_history(history, live_points, anchors, windows, prefix, *, coverage_complete, points=None):
+def reset_history(history, live_points, anchors, windows, prefix, *, coverage_complete, points=None,
+                  window_capture_indices=None):
     """Reuse raw captures, unchanged fits and the existing valued-event prefix.
 
     Period dollars are additive usage, never a fitted capacity or a sum of
@@ -33,21 +34,24 @@ def reset_history(history, live_points, anchors, windows, prefix, *, coverage_co
             uncertain.append(group)
             for index in remaining:
                 owners[index] = group
-    keys = tuple(QuotaObservation.__dataclass_fields__)
-    positions = None
-    exported_owners = {id(p): owners[i] for i, p in enumerate(captures)}
+    if window_capture_indices is None:
+        keys = tuple(QuotaObservation.__dataclass_fields__)
+        positions = None
+        exported_owners = {id(p): owners[i] for i, p in enumerate(captures)}
 
-    def owner(point):
-        nonlocal positions
-        if id(point) in exported_owners:
-            return exported_owners[id(point)]
-        if positions is None:
-            positions = {tuple(p[key] for key in keys): i for i, p in enumerate(captures)}
-        return owners[positions[tuple(point[key] for key in keys)]]
+        def owner(point):
+            nonlocal positions
+            if id(point) in exported_owners:
+                return exported_owners[id(point)]
+            if positions is None:
+                positions = {tuple(p[key] for key in keys): i for i, p in enumerate(captures)}
+            return owners[positions[tuple(point[key] for key in keys)]]
 
     cross = []
     for index, window in enumerate(windows):
-        found = {id(group): group for point in window["points"] for group in (owner(point),)}
+        groups = (map(owner, window["points"]) if window_capture_indices is None else
+                  (owners[i] for i in window_capture_indices[id(window)]))
+        found = {id(group): group for group in groups}
         if len(found) == 1:
             next(iter(found.values()))["fit_indices"].append(index)
         else:

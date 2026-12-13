@@ -13,6 +13,7 @@ from .policy import GATES, JOBS, REPOSITORY, SCHEMA, TARGETS, WORKFLOW, positive
 from .producer import MARKER, artifact_name, validate_payload
 from .git_journal import Journal
 from .latency_context import timing_fields, validate_context, validate_timing_fields
+from .runtime_proof import RUNTIME_TARGETS, validate_evidence
 
 
 def unique_job(jobs, name):
@@ -97,6 +98,8 @@ class Proofs:
         manifest = receipt["manifest"]
         require(type(manifest.get("schema")) is int and manifest["schema"] == SCHEMA and manifest.get("gate") == gate
             and manifest.get("source") == receipt["source"], "Foreign payload declaration")
+        if gate in RUNTIME_TARGETS:
+            validate_evidence(gate, manifest.get("runtime_preparation"), origin, manifest["files"])
         if gate.startswith("visual-"):
             children = [child for child, *_ in SCRIPTS[gate.removeprefix("visual-")]]
             require(set(manifest.get("visual", {})) == set(children), "Missing required visual suite")

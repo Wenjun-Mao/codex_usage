@@ -13,10 +13,10 @@ from codex_usage.report_view import DailyPoint, HourlyCell
 
 
 def render_daily_cost_svg(
-    points: list[DailyPoint], *, title: str = "Daily API-equivalent cost trend"
+    points: list[DailyPoint], *, title: str = "Daily API-equivalent cost trend", incomplete: bool = False
 ) -> str:
     if not points:
-        return _empty_svg(title, "No daily usage found for this range.")
+        return _empty_usage(title, incomplete, "daily ")
 
     max_cost = max(point.cost_usd for point in points)
     if max_cost <= 0:
@@ -80,10 +80,10 @@ def _tick_classes(
     return "" if not classes else " " + " ".join(classes)
 
 
-def render_hourly_heatmap_html(cells: list[HourlyCell]) -> str:
+def render_hourly_heatmap_html(cells: list[HourlyCell], *, incomplete: bool = False) -> str:
     title = "Hourly API-equivalent cost heatmap"
     if not cells:
-        return _empty_svg(title, "No hourly usage found for this range.")
+        return _empty_usage(title, incomplete, "hourly ")
 
     days = sorted({cell.day for cell in cells})
     by_key = {(cell.day, cell.hour): cell for cell in cells}
@@ -113,7 +113,7 @@ def render_hourly_heatmap_html(cells: list[HourlyCell]) -> str:
             detail_text = (
                 f"${value:.4f} | {_fmt_int(cell.total_tokens)} tokens"
                 if cell
-                else "No usage"
+                else ("No verified usage" if incomplete else "No usage")
             )
             aria_text = f"{main_text}: {detail_text.replace(' | ', ', ')}"
             chunks.append(
@@ -129,12 +129,17 @@ def render_hourly_heatmap_html(cells: list[HourlyCell]) -> str:
     return "".join(chunks)
 
 
+def _empty_usage(title: str, incomplete: bool, interval: str = "") -> str:
+    note = "No verified usage for this range." if incomplete else f"No {interval}usage found for this range."
+    return _empty_svg(title, note)
+
+
 def render_project_breakdown_chart(
-    points: list[ProjectBreakdownPoint], legend: list[ModelLegendItem]
+    points: list[ProjectBreakdownPoint], legend: list[ModelLegendItem], *, incomplete: bool = False
 ) -> str:
     title = "Top projects by total tokens"
     if not points:
-        return _empty_svg(title, "No usage found for this range.")
+        return _empty_usage(title, incomplete)
 
     role_max_tokens: dict[str, int | float] = {
         "root": max(point.root_tokens for point in points) or 1,
@@ -170,10 +175,10 @@ def render_project_breakdown_chart(
     return "".join(chunks)
 
 
-def render_model_mix_chart(points: list[ModelMixPoint]) -> str:
+def render_model_mix_chart(points: list[ModelMixPoint], *, incomplete: bool = False) -> str:
     title = "Model mix by total tokens"
     if not points:
-        return _empty_svg(title, "No usage found for this range.")
+        return _empty_usage(title, incomplete)
 
     max_tokens = max(point.total_tokens for point in points) or 1
     max_cost_usd = max(point.cost_usd for point in points)

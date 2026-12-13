@@ -129,6 +129,40 @@ output components; they are not necessarily billed responses. No magnitude-based
 filter is introduced here. Universal response/billing reconstruction and usable
 compaction companions remain outside this foundation's qualified claims.
 
+## Recovering A Replaced Continuation
+
+An active page can be replaced at the same path after its predecessor has
+disappeared. A full replay may then have no way to reconstruct the opening
+counter. Retain the last trusted generation. In a bounded ledger capture,
+allow the existing checkpoint to follow the new inode only when:
+
+- The same physical page has a unique owner and the direct predecessor is
+  absent. There is no competing replica, ownership change or pending
+  dependency invalidation.
+- The saved history contract, header, head and processed-boundary guards
+  match. The boundary proves the cumulative counter, row order and resumed
+  turn and model. The ordered parser facts agree with the trusted ledger.
+- The file and accounting proofs still hold at commit. Publish the workset
+  and its replacement generation together. Otherwise retain the old facts
+  and leave the source visibly incomplete.
+
+This is a bounded continuity check, not a hash of every interior byte.
+It does not fill an unknown opening. A saved opening gap remains a gap
+until an exact replacement is available. Resume at the verified offset:
+ignore replayed rows without letting them change model or turn, and count
+only positive deltas against the saved cumulative high-water mark. Carry
+that protection across capture slices, restarts and staged reconstruction.
+Stop before a conflicting counter or malformed relevant row, publishing
+any verified prefix first. Do not advance across an unterminated row.
+
+Reports distinguish missing opening history, retained incomplete files and
+pending usage. Name a project only from a verified event allowed by the
+filter; its date describes that event, not when unknown activity occurred.
+Never assign unknown counts to a model or use the current model picker to
+rewrite history. A failed capture must remain visible even if the ledger
+revision did not advance. An empty, incomplete selection establishes only
+that no usage was verified.
+
 ## Staged Semantic Repairs
 
 A rebuild tracks its discovered physical key across slices while retaining the

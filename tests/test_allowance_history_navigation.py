@@ -17,6 +17,7 @@ from codex_usage.allowance_models import QuotaObservation
 from codex_usage.allowance_probe import QuotaRead
 from codex_usage.allowance_report_codec import encode_report
 from codex_usage.allowance_store import store_read
+from codex_usage.allowance_usage_continuity import publish
 from codex_usage.ledger_schema import increment_ledger_revision, ledger_revision, open_ledger
 
 fixtures = load_tool("allowance_period_fixture")
@@ -46,7 +47,8 @@ def seeded(home, *, dense=False):
         revision = ledger_revision(connection)
         _, key = _revisions(PRICING_REVISION)
         connection.execute("insert into allowance_report_cache values (?,?,?,?)", (revision, key, 1, encode_report(report)))
-        connection.execute("insert into allowance_report_cache values (?,?,?,?)", (revision, key+":pace-state", 1, '{"paces":[]}'))
+        pace = json.dumps({"paces": [], "usage_continuity": publish(connection)})
+        connection.execute("insert into allowance_report_cache values (?,?,?,?)", (revision, key+":pace-state", 1, pace))
         connection.commit()
     return path, report
 

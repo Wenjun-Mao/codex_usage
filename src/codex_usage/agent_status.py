@@ -6,7 +6,10 @@ from pathlib import Path
 
 from codex_usage.agent_paths import ledger_database_path
 from codex_usage.agent_protocol import ACCOUNTING_CAPABILITY, AgentDescriptor
-from codex_usage.ledger_queries import load_ledger_status
+from codex_usage.dashboard_preparation_tracking import token
+from codex_usage.ledger_queries import query_ledger_status
+from codex_usage.ledger_schema import open_ledger
+from codex_usage.report_presentation_scope import presentation_scope
 
 
 def runtime_status_payload(
@@ -16,8 +19,14 @@ def runtime_status_payload(
     capture_running: bool,
     next_capture_seconds: float | None,
     dirty_paths: int,
+    report_clock: tuple | None = None,
 ) -> dict[str, object]:
-    status = load_ledger_status(ledger_database_path(codex_home)).to_dict()
+    with open_ledger(ledger_database_path(codex_home), read_only=True) as connection:
+        connection.execute("begin")
+        status = query_ledger_status(connection, now=report_clock[0] if report_clock else None).to_dict()
+        dependency = token(connection) if report_clock is not None else None
+    if dependency is not None:
+        status["report_scope"] = presentation_scope(*report_clock, dependency[0])
     status.update(
         {
             "agent_pid": os.getpid(),

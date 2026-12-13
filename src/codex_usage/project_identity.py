@@ -116,7 +116,12 @@ def _origin_url_from_cwd(cwd: str) -> str:
 
 
 def _checkout_from_cwd(cwd: str) -> _GitCheckout | None:
-    located = _find_git_checkout(cwd)
+    try:
+        located = _find_git_checkout(cwd)
+    except OSError:
+        # Local checkout metadata is optional. An inaccessible checkout is
+        # not evidence of a new origin and must not block the usage record.
+        return None
     if located is None:
         return None
     root, git_dir, common_dir = located

@@ -47,6 +47,21 @@ test("an open usage report refreshes only after meaningful ledger status changes
   );
 });
 
+test("capture failure, recovery and changed coverage refresh at one revision", () => {
+  const good = status();
+  const rendered = usageStatusFingerprint(good);
+  for (const outcome of ["failed", "interrupted"]) {
+    const failed = status({ last_capture_outcome: outcome, last_capture_error: "private details" });
+    const flagged = usageStatusFingerprint(failed);
+    assert.equal(usageReportNeedsRefresh(rendered, failed), true);
+    assert.equal(usageReportNeedsRefresh(flagged, good), true);
+    assert.equal(usageReportNeedsRefresh(flagged, { ...failed, last_capture_error: "changed" }), false);
+    assert.equal(flagged.includes("private details"), false);
+  }
+  const changed = status({ coverage: { ...good.coverage, source_state: "new" } });
+  assert.equal(usageReportNeedsRefresh(rendered, changed), true);
+});
+
 test("quota freshness and elapsed deadlines refresh without ledger mutations", () => {
   const originalNow = Date.now;
   try {

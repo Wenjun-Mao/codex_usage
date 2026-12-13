@@ -50,6 +50,8 @@ def css():
     .ub-hover-target:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
     .ub-hover-time,.ub-hover-total,.ub-hover-note {display:block}
     .ub-hover-total {margin:3px 0 5px}
-    .ub-hover-row {display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:6px;align-items:baseline;margin-top:3px}
-    .ub-hover-row i {width:8px;height:8px}.ub-hover-row strong {white-space:nowrap}
+    .ub-hover-row {display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;margin-top:3px;padding-left:14px}
+    .ub-hover-row i {width:8px;height:8px;margin-left:-14px}
+    .ub-hover-row span {flex:1 0 auto;min-width:min(9em,100%);max-width:100%}
+    .ub-hover-row strong {min-width:0;max-width:100%;overflow-wrap:anywhere}
     </style>"""

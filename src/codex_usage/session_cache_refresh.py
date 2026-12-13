@@ -3,7 +3,6 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime
-from itertools import batched
 from pathlib import Path
 
 from codex_usage.parallel.execution import (
@@ -52,6 +51,7 @@ from codex_usage.session_inventory import (
 from codex_usage import session_history_requests
 from codex_usage.session_cache_work_plans import (
     apply_total_parse_budget as _apply_total_parse_budget,  # noqa: F401 - retained test seam
+    commit_batches,
     prepare_requests,
 )
 from codex_usage.session_replica_selection import select_replicas
@@ -60,6 +60,7 @@ from codex_usage.history_upgrade_discovery import DISCOVERY_BYTES, discover_acco
 from codex_usage.session_history import source_identity
 from codex_usage.session_history_invalidation import mark_history_invalidations, pending_repair_guards
 from codex_usage.history_gap_recovery import find_restored_openings
+from codex_usage.session_continuation_rebind import check_rebind, plan_rebinds
 
 _COMMIT_GROUP_SIZE = 8
 
@@ -77,6 +78,7 @@ def refresh_files(
     preferred_paths: tuple[str, ...] = (),
     history_inventory: list[SessionFileInventoryEntry] | None = None,
     allow_missing_history: bool = False,
+    guard_replay: bool = False,
 ) -> CacheRefreshOutcome:
     cached_rows = _load_cached_rows(connection)
     _reconcile_fallback_file_keys(inventory, cached_rows)
@@ -91,6 +93,13 @@ def refresh_files(
     restored, restoration_bytes = (find_restored_openings(connection, physical_inventory, budget=history_budget)
                                    if allow_missing_history else ((), 0))
     cached_rows = _load_cached_rows(connection)
+    rebindings, proof_bytes = {}, 0
+    if allow_missing_history and defer_full_fallback and not rebuilt:
+        rebindings, proof_bytes = plan_rebinds(
+            connection, inventory, physical_inventory, cached_rows,
+            discovery.blocked | set(selection.blocked) | set(restored),
+            max_bytes=history_budget-restoration_bytes,
+        )
     parse_entries, reused, missing_marked, affected_task_ids = _commit_preflight(
         connection,
         inventory,
@@ -98,6 +107,7 @@ def refresh_files(
         rebuilt=rebuilt,
         discovery=discovery,
         restored_openings=restored,
+        rebindings=rebindings,
     )
     affected_task_ids.update(selection.affected_task_ids)
     refreshed_rows = _load_cached_rows(connection)
@@ -107,12 +117,15 @@ def refresh_files(
         max_total_parse_bytes=max_total_parse_bytes,
         max_parse_bytes=max_parse_bytes,
         allow_missing_history=allow_missing_history,
+        rebindings=rebindings,
     )
+    if guard_replay:
+        requests = [replace(request, guard_replay=True) for request in requests]
     requests, history_metadata_bytes = session_history_requests.prepare_history_requests(
         physical_inventory,
         requests,
         refreshed_rows,
-        extra_read_budget=history_budget-restoration_bytes,
+        extra_read_budget=history_budget-restoration_bytes-proof_bytes,
     )
 
     worker_spans: list[WorkerSpan] = []
@@ -125,7 +138,7 @@ def refresh_files(
         task_count=len(requests),
         max_workers=resolved_max_workers,
     ) as mapper:
-        for request_group in batched(requests, _COMMIT_GROUP_SIZE):
+        for request_group in commit_batches(connection, requests, rebindings, _COMMIT_GROUP_SIZE):
             scheduled_group = tuple(
                 sorted(
                     request_group,
@@ -143,6 +156,7 @@ def refresh_files(
                     inventory,
                     results,
                     protected_keys=discovery.protected,
+                    rebindings=rebindings,
                 )
             )
             affected_task_ids.update(group_affected_task_ids)
@@ -180,7 +194,7 @@ def refresh_files(
             result.outcome in {"full_fallback", "stale"}
             for result in all_results
         ),
-        source_bytes_read=(discovery.bytes_read + selection.bytes_read + restoration_bytes
+        source_bytes_read=(discovery.bytes_read + selection.bytes_read + restoration_bytes + proof_bytes
                            + history_metadata_bytes + sum(result.bytes_read for result in all_results)),
         pending_files=sum(
             1
@@ -250,6 +264,7 @@ def _commit_preflight(
     rebuilt: bool,
     discovery,
     restored_openings=(),
+    rebindings=(),
 ) -> tuple[list[tuple[int, SessionFileInventoryEntry]], int, int, set[str]]:
     now = datetime.now(UTC).isoformat()
     current_keys = {entry.file_key for entry in inventory}
@@ -301,7 +316,7 @@ def _commit_preflight(
             if entry.file_key in discovery.blocked:
                 continue
             cached = cached_rows.get(entry.file_key)
-            if is_reusable(entry, cached, rebuilt=rebuilt):
+            if entry.file_key not in rebindings and is_reusable(entry, cached, rebuilt=rebuilt):
                 connection.execute(
                     "update files set last_seen_at = ? where file_key = ?",
                     (now, entry.file_key),
@@ -325,10 +340,12 @@ def _commit_result_group(
     results: tuple[UsageParseResult, ...],
     *,
     protected_keys: frozenset[str] = frozenset(),
+    rebindings=None,
 ) -> tuple[set[str], int]:
     affected_task_ids: set[str] = set()
     identity_replacements = 0
     group_winners = _group_canonical_winners(results, inventory)
+    rebound = False
     successful_task_ids = {
         result.metadata.session_id
         for result in results
@@ -371,11 +388,15 @@ def _commit_result_group(
                     defer_upgrade_dependency(connection, entry, blocked_by=source_identity(result.metadata))
                     continue
                 if result.appended is not None:
+                    expected = result.request.checkpoint
+                    if rebindings and entry.file_key in rebindings:
+                        expected = check_rebind(connection, entry, expected, rebindings[entry.file_key])
+                        rebound = True
                     _assert_current_append_checkpoint(
                         connection,
                         file_key=result.request.file_key,
                         path=result.request.path,
-                        expected=result.request.checkpoint,
+                        expected=expected,
                     )
                     affected_task_ids.update(
                         append_file_generation(
@@ -412,6 +433,11 @@ def _commit_result_group(
                     )
                 )
         _mark_transition_tasks_dirty(connection, affected_task_ids)
+        if rebound:
+            # Otherwise a second replacement can strand the new checkpoint
+            # ahead of the trusted generation on which its proof depends.
+            from codex_usage.ledger_sync import synchronize_parser_workset_in_transaction
+            synchronize_parser_workset_in_transaction(connection)
         connection.commit()
     except BaseException:
         connection.rollback()

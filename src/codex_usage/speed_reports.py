@@ -10,6 +10,7 @@ from time import monotonic
 from codex_usage.aggregation import resolve_report_range, resolve_timezone
 from codex_usage.agent_paths import ledger_database_path
 from codex_usage.ledger_schema import ledger_revision, open_ledger
+from codex_usage.ledger_snapshot_identity import cache_writer, commit_cache_write, snapshot_file
 from codex_usage.report_speed import render_speed, summary_html
 from codex_usage.speed_queries import chart_navigation, speed_aggregates, store_aggregates
 from codex_usage.speed_store import revision
@@ -40,16 +41,17 @@ def render_speed_report(codex_home, *, speed_granularity=None, speed_window_star
                 monotonic() - started, base.status, nav)
         aggregates, aggregate_hit = speed_aggregates(connection, report_range, keys, timezone,
                                                     auto_transitions=kwargs.get("auto_transitions", True))
+        source_file = snapshot_file(connection)
     def replace_summary(match):
         model = html.unescape(match.group(1))
         return summary_html(aggregates["summaries"].get(model))
     rendered = re.sub(r'<span data-speed-model="([^"]*)">Unavailable</span>', replace_summary, base.html)
     rendered = rendered.replace("<!-- observed-speed -->", render_speed(aggregates, nav, base.status.speed, timezone))
-    with open_ledger(path) as connection:
-        connection.execute("begin immediate")
-        if revision(connection) == speed_revision and ledger_revision(connection) == base.ledger_revision:
+    with cache_writer(path, source_file) as connection:
+        if (connection is not None and revision(connection) == speed_revision
+                and ledger_revision(connection) == base.ledger_revision):
             if not aggregate_hit:
                 store_aggregates(connection, aggregates)
             connection.execute("insert or replace into speed_html_cache values (?, ?)", (key, rendered))
-            connection.commit()
+            commit_cache_write(connection, path, source_file)
     return RenderedLedgerReport(rendered, base.ledger_revision, False, monotonic() - started, base.status, nav)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
@@ -119,8 +120,12 @@ def rebuild_stale_source_slice(
         source_inode=int(stat.st_ino),
     )
     epoch = parse_invalidation_epoch(source["history_epoch"])
-    staging_path = _staging_path(codex_home, source_key, history_epoch=epoch,
-                                 recovery_id=dict(source).get("recovery_id", ""))
+    recovery_id = dict(source).get("recovery_id", "")
+    guard_replay = _guard_recovered_rebuild(source)
+    if guard_replay:
+        # Never resume an older stage that did not enforce the replay fence.
+        recovery_id = hashlib.sha256(("guarded:" + recovery_id + source["state_json"]).encode()).hexdigest()
+    staging_path = _staging_path(codex_home, source_key, history_epoch=epoch, recovery_id=recovery_id)
     # One owned-home stat inventory supplies history candidates, separately from
     # the parse worklist.
     history_inventory = collect_session_file_inventory(
@@ -145,11 +150,14 @@ def rebuild_stale_source_slice(
             max_workers=1,
             max_parse_bytes=max_bytes,
             history_inventory=history_inventory,
+            guard_replay=guard_replay,
         )
         staged_entry = worklist[0]
         checkpoint = load_parser_checkpoint(connection, staged_entry.file_key, path)
         captured = checkpoint.byte_offset if checkpoint is not None else 0
         successful = validate_staged_capture(connection, staged_entry, checkpoint, authority)
+        if successful and guard_replay and checkpoint.state.rebound_ordinal is None:
+            raise RuntimeError("rebuilt continuation lacks replay protection")
     finally:
         connection.close()
         ensure_private_sqlite_files(staging_path)
@@ -177,13 +185,20 @@ def rebuild_stale_source_slice(
     )
 
 
+def _guard_recovered_rebuild(source):
+    try:
+        state = json.loads(source["state_json"] or "{}")
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(state, dict) and "rebound_ordinal" in state
+
+
 def rebuild_source_fingerprint(ledger_path, source_key):
     with open_ledger(ledger_path, read_only=True) as connection:
         row = load_rebuild_source(connection, source_key)
         observed = connection.execute("select size_bytes,mtime_ns from files where file_key=?", (source_key,)).fetchone()
     if row is None:
         return None
-    import json
     return hashlib.sha256(json.dumps((dict(row), tuple(observed) if observed else None), sort_keys=True).encode()).hexdigest()
 
 

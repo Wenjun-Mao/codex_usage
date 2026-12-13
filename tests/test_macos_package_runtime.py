@@ -12,7 +12,7 @@ HELPER = ROOT / "scripts/macos-package-runtime.sh"
 ENTRYPOINTS = ("build-agent-macos-arm64.sh", "build-macos-arm64-exe.sh")
 
 
-def invoke_helper(tmp_path, *, verified=False, failure=0, symlink=False):
+def invoke_helper(tmp_path, *, verified=False, failure=0, symlink=False, hosted=False, prepared=False):
     repository = tmp_path / "repo with spaces"
     repository.mkdir()
     build = repository / "build"
@@ -23,6 +23,10 @@ def invoke_helper(tmp_path, *, verified=False, failure=0, symlink=False):
         (cached / "manifest.json").write_text("must be checked by builder")
     if symlink:
         (build / "package-venv-macos-arm64").symlink_to(tmp_path, target_is_directory=True)
+    if prepared:
+        python = build / "sqlite-runtime-qualified/install/bin/python3.13"
+        python.parent.mkdir(parents=True)
+        python.touch(mode=0o755)
     script = r'''
 set -euo pipefail
 source "$HELPER"
@@ -43,6 +47,8 @@ printf 'AFTER:%s\n' "$UV_PROJECT_ENVIRONMENT"
 '''
     result = subprocess.run(["bash", "-c", script], cwd=repository, capture_output=True, text=True,
                             env={**os.environ, "HELPER": str(HELPER), "REPOSITORY": str(repository),
+                                 "GITHUB_ACTIONS": "true" if hosted else "",
+                                 "CODEX_USAGE_QUALIFICATION_RUNTIME": "1" if prepared or hosted else "",
                                  "FAILURE": str(failure), "UV_PROJECT_ENVIRONMENT": "caller-original"})
     return repository, result
 
@@ -80,6 +86,23 @@ def test_private_environment_symlink_is_rejected_before_uv(tmp_path):
     _, result = invoke_helper(tmp_path, symlink=True)
     assert result.returncode != 0
     assert "must not be a symlink" in result.stderr
+    assert "CALL:" not in result.stdout
+
+
+def test_hosted_packaging_uses_the_verified_qualification_prefix(tmp_path):
+    repository, result = invoke_helper(tmp_path, hosted=True, prepared=True)
+    assert result.returncode == 0, result.stderr
+    assert "build_sqlite_runtime.py" not in result.stdout
+    assert result.stdout.count("END\n") == 3
+    assert f"ARG:{repository}/build/sqlite-runtime-qualified/install/bin/python3.13" in result.stdout
+    assert "ARG:--locked" in result.stdout and "sys.base_prefix" in result.stdout
+    assert "check_sqlite_runtime.py" in result.stdout
+
+
+def test_hosted_packaging_rejects_missing_prepared_runtime(tmp_path):
+    _, result = invoke_helper(tmp_path, hosted=True)
+    assert result.returncode != 0
+    assert "Missing prepared qualification runtime" in result.stderr
     assert "CALL:" not in result.stdout
 
 

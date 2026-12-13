@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 
+from codex_usage import allowance_index
 from codex_usage.aggregation import (
     aggregate_valued_records,
     filter_records_by_project_keys,
@@ -29,17 +30,20 @@ from codex_usage.ledger_queries import (
     query_ledger_transitions,
 )
 from codex_usage.ledger_schema import ledger_revision, open_ledger
+from codex_usage.ledger_snapshot_identity import cache_writer, commit_cache_write, identify, snapshot_file
 from codex_usage.parser import finalize_session_records
 from codex_usage.pricing_identity import pricing_revision
 from codex_usage.ledger_materialization import materialize_ledger
 from codex_usage.project_economics import build_project_economics
 from codex_usage.project_transitions import apply_project_transitions
 from codex_usage.report_breakdown import build_report_breakdown_from_valued
+from codex_usage.report_project_coverage import project_coverage_notice
 from codex_usage.reporting import render_html_report
 
 
 PRICING_REVISION = pricing_revision()
-REPORT_RENDER_REVISION = 50
+# Version the HTML that embeds allowance estimates along with their source.
+REPORT_RENDER_REVISION = 53
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,9 +56,10 @@ class RenderedLedgerReport:
     speed_navigation: dict | None = None
     breakdown_navigation: dict | None = None
     allowance_navigation: dict | None = None
+    report_scope: dict | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        result = {
             "html": self.html,
             "ledger_revision": self.ledger_revision,
             "cache_hit": self.cache_hit,
@@ -64,6 +69,9 @@ class RenderedLedgerReport:
             "breakdown_navigation": self.breakdown_navigation,
             "allowance_navigation": self.allowance_navigation,
         }
+        if self.report_scope is not None:
+            result["report_scope"] = self.report_scope
+        return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,8 +136,17 @@ def _render_base_ledger_report(
             connection, revision=status.revision, pricing_revision=PRICING_REVISION,
             coverage_complete=status.coverage.complete,
         )
+        verified_html = pace_report is not None
         allowance_report = None
         if pace_report is None:
+            verified_html = allowance_index.compatible_allowance_html(
+                connection, revision=status.revision, pricing_revision=PRICING_REVISION,
+                coverage_complete=status.coverage.complete,
+            )
+            if _prepared_sink is not None and not verified_html:
+                # This reader is pinned before the repair transaction. Do not
+                # resurrect another page from its unverified snapshot.
+                _prepared_sink["repairing_allowance"] = True
             allowance_report = indexed_allowance_report(
                 connection, ledger_path, revision=status.revision,
                 pricing_revision=PRICING_REVISION, coverage_complete=status.coverage.complete,
@@ -139,6 +156,7 @@ def _render_base_ledger_report(
             pace_report = allowance_report
         from codex_usage.allowance_pace import presentation_identity
         pace_report["status"] = status.plan_allowance
+        status_banner = _status_banner(status)
         cache_key = _report_cache_key(
             status.revision,
             report_range.cache_identity,
@@ -150,12 +168,13 @@ def _render_base_ledger_report(
             presentation_identity(pace_report, now.timestamp()),
             now.astimezone(timezone).date().isoformat() if pace_report.get("paces") else None,
             credit_freshness=(pace_report["status"].get("credits") or {}).get("freshness", "unavailable"),
+            disclosure=(status_banner, status.coverage.source_state),
         )
         eager_cache_key = cache_key
         if allowance_history == 'deferred':
             cache_key += ':deferred-history-1'
-        cached = _load_cached_report(connection, cache_key)
-        if cached is None and allowance_history == 'deferred':
+        cached = _load_cached_report(connection, cache_key) if verified_html else None
+        if verified_html and cached is None and allowance_history == 'deferred':
             # An already valid eager HTML fragment contains the exact current
             # figures. The companion replaces its history slot with an issued
             # invitation, avoiding a new cold preparation just to omit details.
@@ -181,8 +200,8 @@ def _render_base_ledger_report(
         eager_allowance_key = allowance_key
         if allowance_history == 'deferred':
             allowance_key += ':deferred-history-1'
-        allowance_html = _load_cached_report(connection, allowance_key)
-        if allowance_html is None and allowance_history == 'deferred':
+        allowance_html = _load_cached_report(connection, allowance_key) if verified_html else None
+        if verified_html and allowance_html is None and allowance_history == 'deferred':
             allowance_html = _load_cached_report(connection, eager_allowance_key)
         allowance_created = allowance_html is None
         if allowance_html is None:
@@ -200,6 +219,16 @@ def _render_base_ledger_report(
             auto_transitions=auto_transitions,
             daily_activity_only=True,
         )
+        project_notice = None if status.coverage.complete else project_coverage_notice(
+            connection, normalized_keys, materialized.transitions, timezone,
+        )
+        if _capture_failed(status):
+            project_notice = "Latest capture did not finish. " + (
+                project_notice or "Recent activity may be missing."
+            )
+        from codex_usage.dashboard_preparation_tracking import token
+        source_file = snapshot_file(connection)
+        dependency = token(connection)
     valued = materialized.valued
     if _prepared_sink is not None:
         _prepared_sink.update(valued=valued, allowance=allowance_report)
@@ -229,14 +258,17 @@ def _render_base_ledger_report(
             agent_activity=materialized.activity,
             storage_snapshot=None,
             theme=theme,
-            data_status_html=_status_banner(status),
+            data_status_html=status_banner,
+            project_coverage=project_notice,
             embedded_usage_only=True,
         )
         rendered = output_path.read_text(encoding="utf-8")
     cached_fragments = {cache_key: rendered}
     if allowance_created:
         cached_fragments[allowance_key] = allowance_html
-    _store_cached_reports(ledger_path, status.revision, cached_fragments)
+    if source_file is not None and dependency is not None:
+        _store_cached_reports(ledger_path, status.revision, cached_fragments,
+                              source_file=source_file, dependency=dependency)
     return RenderedLedgerReport(
         html=rendered,
         ledger_revision=status.revision,
@@ -286,17 +318,27 @@ def export_agent_activity_csv(
     )
 
 
+def _capture_failed(status: LedgerStatus) -> bool:
+    return status.last_capture_outcome in ("failed", "interrupted")
+
+
 def _status_banner(status: LedgerStatus) -> str:
-    if status.coverage.complete and status.image_backfill.complete:
+    if status.coverage.complete and status.image_backfill.complete and not _capture_failed(status):
         return ""
     details: list[str] = []
+    if _capture_failed(status):
+        details.append("Latest capture did not finish. Recent activity may be missing.")
     if not status.coverage.complete:
-        percentage = status.coverage.fraction * 100
-        details.append(
-            f"Baseline capture is {percentage:.1f}% complete. Language totals are partial; "
-            f"{status.coverage.pending_files:,} source files and "
-            f"{status.coverage.pending_bytes:,} bytes remain."
-        )
+        coverage = status.coverage
+        details.append("Language totals may be incomplete. Only verified usage is included.")
+        if coverage.stale_sources:
+            noun = "source" if coverage.stale_sources == 1 else "sources"
+            details.append(f"{coverage.stale_sources:,} {noun} could not be fully verified.")
+        if coverage.pending_files:
+            percentage = f"{coverage.fraction * 100:.1f}"
+            if percentage != "100.0":
+                details.append(f"Baseline capture is {percentage}% complete by file size.")
+            details.append(f"Files pending: {coverage.pending_files:,} ({coverage.pending_bytes:,} bytes).")
     if status.coverage.history_gap_sources:
         details.append(
             f"Missing opening history in {status.coverage.history_gap_sources:,} continuation sources. "
@@ -331,14 +373,18 @@ def _report_cache_key(
     pace_identity: list | None = None,
     pace_local_date: str | None = None,
     *, credit_freshness: str = "unavailable",
+    disclosure: tuple[str, str] | None = None,
 ) -> str:
     payload = json.dumps(
         {
             "ledger_revision": revision,
             "pricing_revision": PRICING_REVISION,
             "report_render_revision": REPORT_RENDER_REVISION,
+            "allowance_index_revision": allowance_index.ALLOWANCE_INDEX_REVISION,
+            "allowance_report_revision": allowance_index.ALLOWANCE_REPORT_REVISION,
             "probe_freshness": probe_freshness,
             "credit_freshness": credit_freshness,
+            "disclosure": disclosure,
             "pace_identity": pace_identity,
             "pace_local_date": pace_local_date,
             "range": range_identity,
@@ -375,11 +421,15 @@ def _store_cached_reports(
     ledger_path: Path,
     revision: int,
     fragments: dict[str, str],
+    *,
+    source_file=None,
+    dependency=None,
 ) -> None:
-    with open_ledger(ledger_path) as connection:
-        connection.execute("begin immediate")
-        current_revision = ledger_revision(connection)
-        if current_revision != revision:
+    from codex_usage.dashboard_preparation_tracking import token
+    source_file = source_file or identify(ledger_path)
+    with cache_writer(ledger_path, source_file) as connection:
+        if (connection is None or ledger_revision(connection) != revision
+                or (dependency is not None and token(connection) != dependency)):
             return
         connection.executemany(
             """
@@ -395,4 +445,4 @@ def _store_cached_reports(
             """delete from rendered_reports where ledger_revision < ?
             and cache_key not like 'breakdown-issued:%' and cache_key not like 'allowance-issued:%'""", (revision,)
         )
-        connection.commit()
+        commit_cache_write(connection, ledger_path, source_file)

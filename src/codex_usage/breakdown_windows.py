@@ -2,6 +2,9 @@
 import hashlib
 import json
 from datetime import datetime
+from itertools import groupby
+
+from codex_usage.allowance_pace_groups import group_conflict, group_point
 
 
 def observed_windows(prepared):
@@ -9,24 +12,22 @@ def observed_windows(prepared):
     for (limit, duration), series in prepared.series.items():
         if duration != 10080:
             continue
-        runs = []
-        for index, group in enumerate(series.groups):
+        def identity(index):
             start, boundary, _ = series.checkpoints[index]
-            identity = (start, boundary, group.conflict)
-            if not runs or runs[-1][0] != identity:
-                runs.append((identity, []))
-            runs[-1][1].append(index)
-        for (origin, boundary, conflict), indices in runs:
-            first, last = indices[0], indices[-1]
+            return start, boundary, group_conflict(series.groups[index])
+
+        for (_, boundary, conflict), indices in groupby(range(len(series.groups)), identity):
+            first = last = next(indices)
+            for last in indices:
+                pass
             # Conflicting captures are their own inspectable portion, not an
             # opening borrowed from the preceding compatible suffix.
+            origin = first
             if conflict:
-                origin, boundary = first, "observation conflict"
-            else:
-                origin = first
+                boundary = "observation conflict"
             plan = "" if conflict else series.cycle_stats[last][3]
-            opening = series.groups[origin].point.timestamp
-            ending = series.groups[last].point.timestamp
+            opening = group_point(series.groups[origin]).timestamp
+            ending = group_point(series.groups[last]).timestamp
             key = "window:" + hashlib.sha256(json.dumps(
                 [limit, duration, series.times[origin], boundary, plan], separators=(",", ":")
             ).encode()).hexdigest()

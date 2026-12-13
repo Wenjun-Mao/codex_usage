@@ -4,16 +4,19 @@ import * as path from "path";
 import { AgentClient, resolveCodexHome, settingsFilePath } from "./agentClient";
 import { AgentSupervisor } from "./agentSupervisor";
 import { resolveBundledAgent } from "./bundledAgent";
-import { decorateUsageReport, renderError, renderLoading, renderStorageReport, WEBVIEW_COMMANDS } from "./reportHtml";
+import { renderLoading, WEBVIEW_COMMANDS, type ControlState } from "./reportHtml";
 import { collectorSetupChoices, projectTransitionChoices } from "./setupPresentation";
 import { chooseCodexHome, configureCaptureInterval } from "./collectorConfiguration";
 import { StorageClient } from "./storageClient";
-import type { AgentActivityExport, AgentSettings, AgentStatus, CustomDateRange, ProjectSummary, ReportRange, ReportTheme, ReportView, StorageSnapshot } from "./types";
-import { usageReportNeedsRefresh, usageStatusFingerprint } from "./usageRefreshPolicy";
+import type { AgentActivityExport, AgentSettings, AgentStatus, CustomDateRange, ProjectSummary, ReportRange, ReportTheme, ReportView } from "./types";
 import { chooseProjects } from "./projectSelection";
 import { selectCustomRange } from "./customRangeSelection";
 import { migrateLegacyUsage } from "./legacyMigration";
 import { DashboardNavigation } from "./dashboardNavigation";
+import { DashboardRefresh, type RefreshOptions } from "./dashboardRefresh";
+import { captureFailed } from "./usageRefreshPolicy";
+import { captureUsage } from "./dashboardCapture";
+import { CollectorContext } from "./collectorContext";
 import { registerDiagnosticsCommand } from "./diagnosticsCommand";
 
 const RANGE_VALUES: readonly Exclude<ReportRange, "custom">[] = ["today", "yesterday", "7d", "30d", "month", "all"];
@@ -27,11 +30,12 @@ let statusItem: vscode.StatusBarItem;
 let contextRef: vscode.ExtensionContext;
 let agentSupervisor: AgentSupervisor;
 let activeView: ReportView = "usage";
-let refreshSerial = 0;
 let statusTimer: NodeJS.Timeout | undefined;
-let renderedUsageFingerprint: string | undefined;
 let latestStatus: AgentStatus | undefined;
+let refreshWhenVisible = false;
 const dashboardNavigation = new DashboardNavigation();
+const dashboardRefresh = new DashboardRefresh(dashboardNavigation);
+const collectorContext = new CollectorContext();
 
 const STATUS_REFRESH_INTERVAL_MS = 30_000;
 
@@ -94,6 +98,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 export async function deactivate(): Promise<void> {
   if (statusTimer) clearInterval(statusTimer);
+  dashboardRefresh.close();
   panel = undefined;
   await agentSupervisor?.stopManagedAgent();
 }
@@ -109,95 +114,51 @@ async function openDashboard(): Promise<void> {
     });
     panel.onDidDispose(() => {
       panel = undefined;
-      renderedUsageFingerprint = undefined;
+      refreshWhenVisible = false;
+      dashboardRefresh.close();
+    }, null, contextRef.subscriptions);
+    panel.onDidChangeViewState(({ webviewPanel }) => {
+      if (webviewPanel !== panel || !webviewPanel.visible || !refreshWhenVisible) return;
+      refreshWhenVisible = false;
+      void refreshVisibleDashboard({ showLoading: false });
     }, null, contextRef.subscriptions);
   } else {
+    refreshWhenVisible = false;
     panel.reveal(vscode.ViewColumn.One);
   }
   await refreshVisibleDashboard();
 }
 
-async function refreshVisibleDashboard(
-  options: { showLoading?: boolean; showErrors?: boolean } = {},
-): Promise<void> {
-  if (!panel) return;
-  const showLoading = options.showLoading ?? true;
-  const showErrors = options.showErrors ?? showLoading;
-  const target = panel;
-  const requestId = ++refreshSerial;
-  if (showLoading) {
-    target.webview.html = renderLoading(activeView === "usage" ? "Loading usage from the local ledger" : "Checking Task Storage metadata", target.webview.cspSource, reportTheme());
-  }
-  const client = await acquireAgentClient(showErrors);
-  if (!client || !panel || panel !== target || requestId !== refreshSerial) return;
-  const started = performance.now();
-  try {
-    const controls = controlState();
-    if (activeView === "usage") {
-      const status = latestStatus ?? await client.get<AgentStatus>("/v1/status");
-      latestStatus = status;
-      if (!(status.capabilities || []).includes("image-generation-accounting") || !(status.capabilities || []).includes("observed-output-speed-v1") || !(status.capabilities || []).includes("usage-allowance-breakdown-v1") || !(status.capabilities || []).includes("on-demand-allowance-history-v1") || status.speed?.metric_version !== 1) {
-        target.webview.html = renderError(
-          "Update the Codex Usage collector before loading this report. Matching image accounting, output speed, usage breakdown and on-demand allowance history support are required; reinstall the matching VSIX package.",
-          target.webview.cspSource,
-          reportTheme(),
-        );
-        return;
-      }
-      // Keep initial, navigation and recovery scopes independent of display theme.
-      const query = reportQuery("auto");
-      const identity = reportQuery().toString();
-      dashboardNavigation.query(query, identity, status);
-      const report = await dashboardNavigation.report(client, query);
-      if (panel === target && requestId === refreshSerial) {
-        renderedUsageFingerprint = usageStatusFingerprint(report.status);
-        dashboardNavigation.accept(report);
-        target.webview.html = decorateUsageReport(report.html, {
-          ...controls,
-          loadedSeconds: report.elapsed_seconds,
-          cacheHit: report.cache_hit,
-          view: "usage",
-        }, target.webview.cspSource);
-      }
-    } else {
+async function refreshVisibleDashboard(options: RefreshOptions = {}): Promise<void> {
+  if (!panel || !collectorContext.ready) return;
+  await dashboardRefresh.run({
+    webview: panel.webview,
+    view: activeView,
+    controls: controlState,
+    reportQuery,
+    storageQuery() {
       const query = new URLSearchParams();
       for (const key of selectedProjects()) query.append("project_key", key);
-      const snapshot = await client.get<StorageSnapshot>(`/v1/storage/snapshot${query.size ? `?${query}` : ""}`);
-      if (panel === target && requestId === refreshSerial) {
-        target.webview.html = renderStorageReport(snapshot, {
-          ...controls,
-          loadedSeconds: (performance.now() - started) / 1000,
-          cacheHit: false,
-          view: "storage",
-        }, target.webview.cspSource);
-      }
-    }
-  } catch (error) {
-    if (showErrors && panel === target && requestId === refreshSerial) {
-      target.webview.html = renderError(errorMessage(error), target.webview.cspSource, reportTheme(), true);
-    } else {
-      output.appendLine(`[dashboard] Automatic refresh failed: ${errorMessage(error)}`);
-    }
-  }
+      return query;
+    },
+    acquire: acquireAgentClient,
+    log: message => output.appendLine(message),
+  }, options);
 }
 
 async function captureNow(): Promise<void> {
-  const client = await acquireAgentClient(true);
-  if (!client) return;
-  statusItem.text = "$(sync~spin) Codex Usage: Capturing";
-  try {
-    const result = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: "Capturing Codex usage changes" },
-      () => client.post<{ outcome: string; elapsed_seconds: number }>("/v1/capture"),
-    );
-    if (result.outcome !== "success") throw new Error("The collector reported a failed capture.");
-    void vscode.window.showInformationMessage(`Codex usage captured in ${result.elapsed_seconds.toFixed(1)} seconds.`);
-    await refreshStatus(false, false);
-    await refreshVisibleDashboard();
-  } catch (error) {
-    void vscode.window.showErrorMessage(`Codex Usage capture failed: ${errorMessage(error)}`);
-    await refreshStatus(false);
-  }
+  return captureUsage({
+    collector: collectorContext,
+    acquire: () => acquireAgentClient(true),
+    matchesBinding: (collector, ledger) => dashboardRefresh.matchesCollector(collector, ledger),
+    status: client => refreshStatus(false, client === undefined, client, client !== undefined),
+    capturing: () => { statusItem.text = "$(sync~spin) Codex Usage: Capturing"; },
+    async display(client, status) {
+      if (panel && !panel.visible) refreshWhenVisible = true;
+      else await refreshVisibleDashboard({ client, status });
+    },
+    displayDeferred: ({ client, status }) => refreshFromStatus(client, status),
+  }, vscode);
 }
 
 async function selectRange(): Promise<void> {
@@ -313,7 +274,7 @@ async function configureCollector(): Promise<void> {
   );
   if (!selected) return;
   if (selected.action === "home") {
-    await chooseCodexHome(agentSupervisor, refreshStatus);
+    await chooseCodexHome(codexHome => changeCollector(() => agentSupervisor.configureCodexHome(codexHome)));
     return;
   }
   if (selected.action === "handoff") {
@@ -325,7 +286,7 @@ async function configureCollector(): Promise<void> {
     void vscode.window.showErrorMessage("Choose a valid CODEX_HOME folder before configuring the collector.");
     return;
   }
-  if (selected.action === "interval") await configureCaptureInterval(client, refreshStatus);
+  if (selected.action === "interval") await configureCaptureInterval(client, async interactive => { await refreshStatus(interactive); });
   else if (selected.action === "transitions") await configureProjectTransitions(client);
   else if (selected.action === "migration") {
     if (await migrateLegacyUsage(client)) {
@@ -369,9 +330,8 @@ async function handoffLegacyService(): Promise<void> {
     if (choice !== "Retire Service and Continue") return;
     const result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: "Handing capture to VS Code" },
-      () => agentSupervisor.handoffLegacyService(),
+      () => changeCollector(() => agentSupervisor.handoffLegacyService()),
     );
-    await refreshStatus(false);
     void vscode.window.showInformationMessage(
       `VS Code now owns capture for ${result.codexHome}. Ledger revision ${result.ledgerRevision} is available. You can uninstall the old native preview without deleting shared Codex Usage data.`,
     );
@@ -383,37 +343,68 @@ async function handoffLegacyService(): Promise<void> {
   }
 }
 
+function clearDashboardForCollectorChange(): void {
+  latestStatus = undefined;
+  dashboardRefresh.close();
+  if (panel) panel.webview.html = renderLoading("Connecting to the local collector", panel.webview.cspSource, reportTheme());
+}
+
+async function changeCollector<T>(change: () => Promise<T>): Promise<T> {
+  return collectorContext.change(change, clearDashboardForCollectorChange, async generation => {
+    await refreshStatus(false, false);
+    if (!collectorContext.matches(generation) || !panel) return;
+    if (panel.visible) await refreshVisibleDashboard();
+    else refreshWhenVisible = true;
+  });
+}
+
 async function refreshStatus(
   interactive: boolean,
   refreshDashboard = true,
-): Promise<void> {
-  const client = await acquireAgentClient(interactive);
+  connected?: AgentClient,
+  forceFresh = false,
+): Promise<AgentStatus | undefined> {
+  if (!collectorContext.ready) return;
+  const current = collectorContext.statusTicket();
+  const client = connected ?? await acquireAgentClient(interactive);
+  if (!current()) return;
   if (!client) {
     statusItem.text = "$(tools) Codex Usage: Setup Required";
     statusItem.tooltip = "Run Codex Usage: Set Up Collector. Scheduled capture runs while VS Code is open.";
     return;
   }
   try {
-    const status = await client.get<AgentStatus>("/v1/status");
+    const authenticated = client.takeHealthStatus();
+    const status = (forceFresh ? undefined : authenticated) ?? await client.get<AgentStatus>("/v1/status");
+    if (!current()) return;
     latestStatus = status;
-    statusItem.text = status.capture_running ? "$(sync~spin) Codex Usage: Capturing" : `$(pulse) Codex Usage: ${relativeCapture(status.last_capture_at)}`;
+    statusItem.text = status.capture_running ? "$(sync~spin) Codex Usage: Capturing" :
+      captureFailed(status) ? "$(warning) Codex Usage: Capture failed" :
+      `$(pulse) Codex Usage: ${relativeCapture(status.last_capture_at)}`;
     statusItem.tooltip = `${status.coverage.pending_files.toLocaleString()} files pending · ${status.coverage.stale_sources.toLocaleString()} stale sources · Ledger revision ${status.ledger_revision}\nScheduled capture runs while VS Code is open. Missed quota snapshots may not be recoverable.`;
-    if (
-      panel
-      && panel.visible
-      && activeView === "usage"
-      && refreshDashboard
-      && usageReportNeedsRefresh(renderedUsageFingerprint, status)
-    ) {
-      await refreshVisibleDashboard({ showLoading: false });
+    if (panel && activeView === "usage" && refreshDashboard) {
+      if (dashboardRefresh.collectorChanged(client, status) || !collectorContext.deferWhileCapturing(client, status)) {
+        await refreshFromStatus(client, status);
+      }
     }
+    return status;
   } catch (error) {
+    if (!current()) return;
     statusItem.text = "$(warning) Codex Usage: Unavailable";
     statusItem.tooltip = errorMessage(error);
   }
 }
 
-function controlState(): Pick<Parameters<typeof decorateUsageReport>[1], "range" | "theme" | "projectCount" | "version" | "lastCaptureAt"> {
+async function refreshFromStatus(client: AgentClient, status: AgentStatus): Promise<void> {
+  if (!panel || activeView !== "usage" || !dashboardRefresh.needsAutomaticRefresh(client, status)) return;
+  if (panel.visible) await refreshVisibleDashboard({ showLoading: false, client, status });
+  else {
+    if (dashboardRefresh.collectorChanged(client, status)) clearDashboardForCollectorChange();
+    refreshWhenVisible = true;
+  }
+}
+
+function controlState(): Pick<ControlState, "range" | "theme" | "projectCount" | "version" | "lastCaptureAt" | "lastCaptureFailed"> {
   const selectedRange = reportRange();
   return {
     range: selectedRange === "custom" ? customRangeLabel() : rangeLabel(selectedRange),
@@ -421,6 +412,7 @@ function controlState(): Pick<Parameters<typeof decorateUsageReport>[1], "range"
     projectCount: selectedProjects().length,
     version: String(contextRef.extension.packageJSON.version),
     lastCaptureAt: latestStatus?.last_capture_at ?? "",
+    lastCaptureFailed: latestStatus && captureFailed(latestStatus),
   };
 }
 
@@ -431,10 +423,9 @@ function reportRange(): ReportRange {
     : "30d";
 }
 
-function reportQuery(theme?: ReportTheme): URLSearchParams {
+function reportQuery(): URLSearchParams {
   const range = reportRange();
   const query = new URLSearchParams({ range });
-  if (theme) query.set("theme", theme);
   if (range === "custom") {
     const selected = customRange();
     if (!selected) throw new Error("Choose a custom start and end date before loading this report.");

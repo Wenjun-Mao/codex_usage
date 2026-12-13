@@ -11,10 +11,13 @@ export interface AgentStatus {
   last_capture_outcome: string;
   last_capture_error: string;
   capabilities?: string[];
+  report_scope?: ReportPresentationScope;
   coverage: {
     complete: boolean;
     fraction: number;
     stale_sources: number;
+    source_state?: string;
+    history_gap_sources?: number;
     pending_files: number;
     pending_bytes: number;
   };
@@ -29,6 +32,14 @@ export interface AgentStatus {
     tasks_unavailable: number;
     pending_tasks: number;
   };
+}
+
+export interface ReportPresentationScope {
+  timezone: string;
+  day_start: number;
+  day_end: number;
+  auto_transitions: boolean;
+  ledger_instance: string;
 }
 
 export interface CustomDateRange {
@@ -102,6 +113,7 @@ export interface RenderedReport {
   cache_hit: boolean;
   elapsed_seconds: number;
   status: Pick<AgentStatus, "ledger_revision" | "last_capture_at" | "last_capture_outcome" | "last_capture_error" | "coverage" | "image_backfill" | "speed" | "plan_allowance">;
+  report_scope?: ReportPresentationScope;
   speed_navigation?: SpeedNavigation;
   breakdown_navigation?: BreakdownNavigation;
   allowance_navigation?: AllowanceHistoryNavigation;

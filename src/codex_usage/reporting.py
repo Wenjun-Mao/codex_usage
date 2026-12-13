@@ -13,11 +13,7 @@ from codex_usage.agent_activity import AgentActivity
 from codex_usage.report_agent_activity import render_agent_activity_section
 from codex_usage.image_reporting import ImageReport
 from codex_usage.report_images import image_activity_css, render_image_activity_section
-from codex_usage.charts import (
-    render_hourly_heatmap_html,
-    render_model_mix_chart,
-    render_project_breakdown_chart,
-)
+from codex_usage.report_chart_sections import render_comparison_section, render_hourly_section
 from codex_usage.pricing import PRICING_AS_OF, PRICING_METHOD
 from codex_usage.report_transitions import _project_transitions_section
 from codex_usage.report_allowance import allowance_css, render_allowance_section
@@ -30,11 +26,7 @@ from codex_usage.report_storage import (
 from codex_usage.report_tables import (
     format_credits,
     format_int,
-    render_aggregate_table,
-    render_model_details_table,
     render_project_economics_section,
-    render_project_details_table,
-    render_token_accounting_details,
     project_economics_css,
 )
 from codex_usage.report_temporal import render_temporal_chart
@@ -174,6 +166,7 @@ def render_html_report(
     storage_snapshot: TaskStorageInsights | None = None,
     theme: str = "auto",
     data_status_html: str = "",
+    project_coverage: str | None = None,
     embedded_usage_only: bool = False,
     agent_activity: AgentActivity | None = None,
     project_economics: ProjectEconomicsReport | None = None,
@@ -219,6 +212,7 @@ def render_html_report(
             range_label=range_label or range_name,
             use_period_trend=use_period_trend,
             pricing_notice_html=pricing_notice_html,
+            project_coverage=project_coverage,
             project_transitions_html=project_transitions_html,
             agent_activity=agent_activity,
             image_report=image_report,
@@ -277,6 +271,7 @@ def _render_usage_view(
     range_label: str,
     use_period_trend: bool,
     pricing_notice_html: str,
+    project_coverage: str | None = None,
     project_transitions_html: str,
     agent_activity: AgentActivity | None,
     image_report: ImageReport | None,
@@ -285,8 +280,9 @@ def _render_usage_view(
     allowance_timezone: tzinfo = UTC,
     allowance_now: datetime | None = None,
 ) -> str:
+    incomplete = project_coverage is not None
     temporal_chart = render_temporal_chart(
-        view_model, range_name, use_period_trend=use_period_trend
+        view_model, range_name, use_period_trend=use_period_trend, incomplete=incomplete
     )
     return (
         '<div class="usage-view-context">'
@@ -297,31 +293,17 @@ def _render_usage_view(
         "</div>"
         f"{_render_kpis(view_model)}"
         f"{pricing_notice_html}"
-        f"{_empty_report_notice(view_model)}"
+        f"{_empty_report_notice(view_model, incomplete=incomplete)}"
         f"{project_transitions_html}"
         f"{allowance_html if allowance_html is not None else render_allowance_section(allowance_report, timezone=allowance_timezone, now=allowance_now)}"
         f"{render_project_economics_section(view_model.project_economics)}"
         f"{render_image_activity_section(image_report)}"
         '<div class="dashboard-grid">'
         f"{temporal_chart}"
-        f"{_chart_section('Hourly Heatmap', render_hourly_heatmap_html(view_model.hourly_cells), render_aggregate_table('Hourly Details', view_model.hourly_rows, section_id='hourly-details'), section_id='hourly-heatmap', scroll_class='heatmap-chart-scroll')}"
+        f"{render_hourly_section(view_model, incomplete=incomplete)}"
         "</div>"
         f"{render_agent_activity_section(agent_activity)}"
-        '<section class="usage-comparison" aria-label="Usage chart comparison">'
-        '<input class="comparison-scale-input" type="radio" name="usage-chart-scale" '
-        'id="compare-scale-tokens" value="tokens">'
-        '<input class="comparison-scale-input" type="radio" name="usage-chart-scale" '
-        'id="compare-scale-cost" value="cost" checked>'
-        '<div class="comparison-scale-toolbar">'
-        '<span class="comparison-scale-label">Compare by</span>'
-        '<span class="comparison-scale-options" role="group" aria-label="Compare chart bars by">'
-        '<label for="compare-scale-tokens">Tokens</label>'
-        '<label for="compare-scale-cost">API cost</label>'
-        "</span></div>"
-        '<div class="comparison-charts">'
-        f"{_chart_section('Project Breakdown', render_project_breakdown_chart(view_model.project_points, view_model.model_legend), render_project_details_table('Project Details', view_model.project_detail_points, section_id='project-details'), section_id='project-breakdown', scroll_class='tooltip-chart-scroll', help_text='Root task token usage includes side chats stored in the parent task.')}"
-        f"{_chart_section('Model Mix', render_model_mix_chart(view_model.model_points), render_model_details_table(view_model.model_rows), section_id='model-mix', scroll_class='tooltip-chart-scroll')}"
-        "</div></section><!-- observed-speed -->"
+        f"{render_comparison_section(view_model, project_coverage=project_coverage)}"
     )
 
 
@@ -423,37 +405,12 @@ def _pricing_notice(view_model: ReportViewModel) -> str:
     return "".join(notices)
 
 
-def _empty_report_notice(view_model: ReportViewModel) -> str:
+def _empty_report_notice(view_model: ReportViewModel, *, incomplete: bool = False) -> str:
     if view_model.has_usage:
         return ""
+    if incomplete:
+        return '<p class="notice">No verified usage in this selection.</p>'
     return '<p class="notice">No Codex usage was found for this report range.</p>'
-
-
-def _chart_section(
-    title: str,
-    chart_html: str,
-    table_html: str,
-    *,
-    section_id: str,
-    scroll_class: str = "",
-    help_text: str = "",
-) -> str:
-    classes = "chart-scroll"
-    if scroll_class:
-        classes = f"{classes} {html.escape(scroll_class, quote=True)}"
-    help_html = (
-        f'<p class="muted section-help">{html.escape(help_text)}</p>'
-        if help_text
-        else ""
-    )
-    return (
-        f'<section class="section" data-report-section="{html.escape(section_id, quote=True)}">'
-        f"<h2>{html.escape(title)}</h2>"
-        f"{help_html}"
-        f'<div class="{classes}">{chart_html}</div>'
-        f"{render_token_accounting_details(table_html)}"
-        "</section>"
-    )
 
 
 def _format_header() -> str:

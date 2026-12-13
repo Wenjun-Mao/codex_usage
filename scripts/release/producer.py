@@ -12,6 +12,7 @@ from run_visual_suite import SCRIPTS
 from .archives import inspect_payload
 from .policy import JOBS, REPOSITORY, SCHEMA, WORKFLOW, canonical, contract_files, contract_identity, digest, package_version, positive, require
 from .latency_context import validate_context
+from .runtime_proof import bind_evidence
 
 MARKER = "CODEX_GATE_RECEIPT "
 
@@ -39,6 +40,7 @@ def artifact_name(kind, gate, run, attempt):
 
 
 def validate_payload(metadata, files, gate, *, origin=None, journal=None):
+    bind_evidence(metadata, files, gate, origin)
     if gate.startswith("visual-"):
         suite = gate.removeprefix("visual-")
         require(suite in SCRIPTS, "Unknown visual gate")

@@ -7,6 +7,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
+from typing import Sequence
 
 from codex_usage.allowance_windows import seconds
 
@@ -17,9 +18,9 @@ def timestamp(value):
 
 @dataclass(frozen=True, slots=True)
 class CostPrefix:
-    times: list
-    costs: list
-    unpriced: list
+    times: Sequence[float]
+    costs: Sequence[float]
+    unpriced: Sequence[int]
 
     def period(self, start, end):
         left, right = bisect_right(self.times, start), bisect_right(self.times, end)

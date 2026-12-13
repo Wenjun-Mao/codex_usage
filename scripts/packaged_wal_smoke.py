@@ -17,9 +17,13 @@ from observed_speed_fixture import write_source
 from packaged_agent_parallel_smoke import _client
 from collector_smoke_environment import smoke_environment, verify_synthetic_probe
 
+WAIT_SECONDS = 30
 
-def _wait(client, descriptor, predicate):
-    deadline = monotonic() + 30
+
+def _wait(client, descriptor, predicate, *, deadline=None):
+    if deadline is None:
+        deadline = monotonic() + WAIT_SECONDS
+    status = None
     while monotonic() < deadline:
         status = client._request(descriptor, 'GET', '/v1/status')
         if predicate(status):
@@ -30,6 +34,26 @@ def _wait(client, descriptor, predicate):
 
 def _last(status):
     return status['storage_maintenance']['last_result'] or {}
+
+
+def _wal_size(wal):
+    try:
+        return wal.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def _wait_for_reclaim(client, descriptor, path):
+    # /v1/status opens a ledger reader. Observe physical WAL size passively
+    # until SQLite has completed TRUNCATE, then obtain the collector's proof.
+    deadline = monotonic() + WAIT_SECONDS
+    wal = path.with_name(path.name + '-wal')
+    while monotonic() < deadline:
+        if _wal_size(wal) == 0:
+            return _wait(client, descriptor, lambda status: _last(status).get('outcome') == 'reclaimed',
+                         deadline=deadline)
+        sleep(.02)
+    raise RuntimeError(f'Packaged maintenance did not clear the WAL: {_wal_size(wal)} bytes remain')
 
 
 @contextmanager
@@ -93,10 +117,10 @@ def run_acceptance(executable):
             with _running(command, settings, home, root, environment) as (client, descriptor):
                 restarted = _wait(client, descriptor, lambda s: _last(s).get('outcome') == 'partial')
                 assert _last(restarted)['log_frames'] > _last(restarted)['checkpointed_frames']
-                blocker.close()
                 keeper.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+                blocker.close()
                 keeper.close()
-                completed = _wait(client, descriptor, lambda s: _last(s).get('outcome') == 'reclaimed')
+                completed = _wait_for_reclaim(client, descriptor, path)
                 assert _last(completed)['wal_before'] > 0
                 assert _last(completed)['wal_after'] == 0
                 assert not completed['storage_maintenance']['reclaim_pending']

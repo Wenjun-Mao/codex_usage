@@ -35,6 +35,13 @@ def create_quota_cache(connection: sqlite3.Connection) -> None:
         primary key (file_key, observation_key))""")
 
 
+def ensure_live_source_index(connection):
+    # Only live reads participate in current status. Exclude parsed/recovered
+    # history without requiring a migration for older, read-only snapshots.
+    connection.execute("""create index if not exists quota_live_source_idx
+        on quota_provenance(source_key) where provenance='live'""")
+
+
 def create_credit_schema(connection: sqlite3.Connection) -> None:
     connection.execute("""create table if not exists credit_observations (
         read_id integer primary key references quota_reads(read_id),

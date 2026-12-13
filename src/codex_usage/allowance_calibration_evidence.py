@@ -62,6 +62,6 @@ def calibration_points(points, provenance, live_points):
     return tuple(
         point for point in points
         if point in live_points
-        or not TASK_SOURCES.intersection(provenance.get(point, ()))
+        or TASK_SOURCES.isdisjoint(provenance.get(point, ()))
         or not _stale_under_live_floor(point, timelines.get(_series(point)))
     )

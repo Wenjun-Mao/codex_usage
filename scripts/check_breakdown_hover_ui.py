@@ -95,6 +95,14 @@ def main(diagnostic_document=None):
                                         text = tooltip.inner_text()
                                         assert "74.197783" not in text and "e+" not in text
                                         assert "$74.20" in text if scenario != "tokens" else "139.03 M tokens" in text
+                                        # Inspect layout after the timed visibility observation.
+                                        assert tooltip.evaluate("""e => [...e.querySelectorAll('.ub-hover-row')].every(row => {
+                                            const name = row.children[1], value = row.querySelector('strong');
+                                            const n = name.getBoundingClientRect(), v = value.getBoundingClientRect();
+                                            const tip = e.getBoundingClientRect(), line = parseFloat(getComputedStyle(name).lineHeight);
+                                            return n.height <= line + 1 && v.width >= value.scrollWidth - 1 &&
+                                                v.bottom <= innerHeight && v.bottom <= tip.bottom + 1;
+                                        })"""), (engine, scenario, theme, width, text)
                                         assert target.get_attribute("href").endswith("issued=" + str(index))
                                         assert tooltip.evaluate("e=>{const b=e.getBoundingClientRect(),p=e.closest('.ub-scroll').getBoundingClientRect();return b.left>=p.left-1&&b.right<=p.right+1&&e.scrollWidth<=e.clientWidth+1}"), (engine, scenario, width, text)
                                         observe_input(page, handle, lambda: page.mouse.move(0, 0),

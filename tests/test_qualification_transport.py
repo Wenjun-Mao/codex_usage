@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from qualification_fixture import GitHub, policy, producer
+from qualification_fixture import FixtureAPI, GitHub, archives, policy, producer
 from release_tooling_support import load_tool
 
 
@@ -68,3 +68,36 @@ def test_disabled_package_check_refuses_before_reading_proof(tmp_path, monkeypat
     monkeypatch.setattr(type(tmp_path), "read_text", lambda *args, **kwargs: pytest.fail("Disabled check must not read proof"))
     with pytest.raises(ValueError, match="independently retained"):
         qualification.main(["check-files", "--directory", str(tmp_path)])
+
+
+@pytest.mark.parametrize("fault", ["missing", "target", "digest", "producer", "receipt-hash"])
+def test_runtime_preparation_evidence_is_required_and_bound_in_original_receipt(fault):
+    api = FixtureAPI()
+    fields = load_tool("release.runtime_proof")
+    gate = "core"
+    evidence = {"schema": 1, "target": "linux-core", "mode": "restored", "seconds": 3.456,
+        "input_sha256": "a" * 64, "artifact_sha256": "c" * 64, "artifact_id": 234,
+        "producer": {"run": 123, "attempt": 2, "source": "b" * 40, "workflow": fields.PRODUCER_WORKFLOW}}
+    files = api.gate_files(gate)
+    files[fields.RUNTIME_EVIDENCE] = policy.canonical(evidence)
+    metadata = {"files": {key: archives.file_identity(raw) for key, raw in files.items()}}
+    origin = {"run": 77}
+    assert producer.validate_payload(metadata, files, gate, origin=origin)["runtime_preparation"] == evidence
+    if fault == "missing":
+        files.pop(fields.RUNTIME_EVIDENCE)
+    elif fault == "target":
+        evidence["target"] = "macos-package"
+    elif fault == "digest":
+        evidence["artifact_sha256"] = "different"
+    elif fault == "producer":
+        evidence["producer"]["run"] = origin["run"]
+    else:
+        api.rewrite_receipt(gate, lambda receipt: receipt["manifest"]["runtime_preparation"].update(seconds=12))
+        with pytest.raises(ValueError, match="Runtime preparation evidence hash differs"):
+            api.reader().resolve(gate)
+        return
+    if fault != "missing":
+        files[fields.RUNTIME_EVIDENCE] = policy.canonical(evidence)
+        metadata["files"][fields.RUNTIME_EVIDENCE] = archives.file_identity(files[fields.RUNTIME_EVIDENCE])
+    with pytest.raises(ValueError):
+        producer.validate_payload(metadata, files, gate, origin=origin)

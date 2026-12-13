@@ -219,7 +219,7 @@ def report_css() -> str:
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .muted { color: var(--muted); font-size: 13px; }
     .summary-line { margin-top: 4px; }
-    .notice { border-left: 4px solid var(--highlight); background: var(--notice-bg); padding: 9px 12px; margin: 10px 0; }
+    .notice { border-left: 4px solid var(--highlight); background: var(--notice-bg); padding: 9px 12px; margin: 10px 0; overflow-wrap: anywhere; }
     .notice.warn { border-left-color: var(--danger); background: var(--warn-bg); }
     .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 18px; }
     .section { border-top: 1px solid var(--border); padding-top: 18px; }

@@ -1,5 +1,7 @@
 """Linear Git receipt history with immutable origin and non-forced atomic updates."""
 import base64
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha1
 import json
 from uuid import UUID, uuid4
@@ -8,6 +10,8 @@ from .journal_model import FILE, MAX_BLOB, MAX_RECORDS, configuration, git_sha, 
 from .policy import SCHEMA, canonical, fingerprint, require
 from .journal_state import retained_state
 from .latency_bindings import KIND, reference, require_current
+
+OBJECT_READ_WORKERS = 3
 
 
 def blob_sha(data):
@@ -25,11 +29,15 @@ class Journal:
         require(row["ref"] == self.config["ref"] and row["object"]["type"] == "commit", "Foreign journal ref")
         return git_sha(row["object"]["sha"])
 
-    def record(self, commit_sha):
+    def _commit(self, commit_sha):
         commit = self.api.json(f"{self.api.prefix}/git/commits/{git_sha(commit_sha)}")
         require(commit["sha"] == commit_sha, "Commit identity differs")
-        tree = self.api.json(f"{self.api.prefix}/git/trees/{git_sha(commit['tree']['sha'])}")
-        require(tree.get("truncated") is False and len(tree["tree"]) == 1, "Foreign or incomplete journal tree")
+        return commit
+
+    def _record(self, tree_sha):
+        tree = self.api.json(f"{self.api.prefix}/git/trees/{tree_sha}")
+        require(tree.get("sha") == tree_sha and tree.get("truncated") is False and len(tree["tree"]) == 1,
+            "Foreign or incomplete journal tree")
         entry = tree["tree"][0]
         require(entry["path"] == FILE and entry["type"] == "blob" and entry["mode"] == "100644", "Foreign journal blob")
         blob = self.api.json(f"{self.api.prefix}/git/blobs/{git_sha(entry['sha'])}")
@@ -38,17 +46,42 @@ class Journal:
         require(len(data) <= MAX_BLOB and len(data) == blob["size"] and blob_sha(data) == entry["sha"], "Journal blob integrity differs")
         parsed = json.loads(data)
         require(canonical(parsed) == data, "Noncanonical journal record")
-        return commit, parsed
+        return parsed
 
-    def read(self, head=None):
-        head = cursor = self.head() if head is None else git_sha(head)
-        records, seen = [], set()
+    def _chain(self, head):
+        cursor, seen = head, set()
         while cursor != self.config["genesis"]:
-            require(cursor not in seen and len(records) < MAX_RECORDS, "Cyclic or excessive journal history")
+            require(cursor not in seen and len(seen) < MAX_RECORDS, "Cyclic or excessive journal history")
             seen.add(cursor)
-            commit, record = self.record(cursor)
+            commit = self._commit(cursor)
             require(len(commit["parents"]) == 1, "Journal history is not linear")
             previous = git_sha(commit["parents"][0]["sha"])
+            yield cursor, previous, git_sha(commit["tree"]["sha"])
+            cursor = previous
+        genesis = self._commit(cursor)
+        require(genesis["parents"] == [], "Pinned journal origin differs")
+        yield cursor, None, git_sha(genesis["tree"]["sha"])
+
+    def _records(self, head):
+        # Ancestry stays ordered. Overlap only reads of immutable trees and
+        # blobs as each commit identifies its tree, with bounded lookahead.
+        with ThreadPoolExecutor(max_workers=OBJECT_READ_WORKERS) as executor:
+            pending = deque()
+            for cursor, previous, tree_sha in self._chain(head):
+                pending.append((cursor, previous, executor.submit(self._record, tree_sha)))
+                if len(pending) >= OBJECT_READ_WORKERS:
+                    entry, parent, future = pending.popleft()
+                    yield entry, parent, future.result()
+            for entry, parent, future in pending:
+                yield entry, parent, future.result()
+
+    def read(self, head=None):
+        head = self.head() if head is None else git_sha(head)
+        records = []
+        for cursor, previous, record in self._records(head):
+            if previous is None:
+                require(canonical(record) == canonical(origin(self.config)), "Pinned journal origin differs")
+                break
             require(set(record) == {"schema", "kind", "genesis", "previous", "sequence", "invocation", "event"}
                 and type(record["schema"]) is int and record["schema"] == SCHEMA and record["kind"] == "journal-entry"
                 and record["genesis"] == self.config["genesis"] and record["previous"] == previous
@@ -56,9 +89,6 @@ class Journal:
             require(isinstance(record["invocation"], str) and UUID(record["invocation"]).version == 4
                 and str(UUID(record["invocation"])) == record["invocation"], "Invalid journal invocation")
             records.append({**record, "commit": cursor})
-            cursor = previous
-        commit, root = self.record(cursor)
-        require(commit["parents"] == [] and canonical(root) == canonical(origin(self.config)), "Pinned journal origin differs")
         records.reverse()
         for index, record in enumerate(records, 1):
             require(record["sequence"] == index, "Journal sequence differs")

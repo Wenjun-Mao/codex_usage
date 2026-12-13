@@ -15,7 +15,7 @@ export const WEBVIEW_COMMANDS = [
   "codexUsage.navigateAllowanceHistory",
 ] as const;
 
-interface ControlState {
+export interface ControlState {
   range: string;
   theme: ReportTheme;
   projectCount: number;
@@ -24,6 +24,7 @@ interface ControlState {
   version: string;
   view: ReportView;
   lastCaptureAt: string;
+  lastCaptureFailed?: boolean;
 }
 
 export function decorateUsageReport(html: string, state: ControlState, cspSource: string): string {
@@ -32,6 +33,19 @@ export function decorateUsageReport(html: string, state: ControlState, cspSource
   return applyThemeAttribute(html, state.theme)
     .replace(/<head([^>]*)>/i, `<head$1>${additions}`)
     .replace(/<main([^>]*)>/i, `<main$1>${chrome}`);
+}
+
+export function retainUsageReport(html: string, state: ControlState, cspSource: string,
+  verifiedAt: number, error?: string): string {
+  const notice = `<div class="notice ${error ? "error" : ""}" role="status"><strong>${error ? "Refresh failed" : "Refreshing usage"}.</strong> Last verified ${escapeHtml(new Date(verifiedAt).toLocaleString())}.${
+    error ? ` ${escapeHtml(error)} <a href="command:codexUsage.refreshDashboard">Retry loading view</a>` : ""
+  }</div>`;
+  // These are the commands issued by the old evidence, before the extension
+  // adds its current selection controls. No history or chart link survives.
+  const readOnly = html.replace(/\s+href=(?:"command:[^"]*"|'command:[^']*')/giu, ' aria-disabled="true"');
+  return decorateUsageReport(readOnly, state, cspSource)
+    .replace('<a href="command:codexUsage.exportAgentActivityCsv">Export Agent Activity CSV</a>', '')
+    .replace(/(<\/nav>)(<header class="report-header">)/i, (_match, nav, header) => nav + notice + header);
 }
 
 export function renderStorageReport(snapshot: StorageSnapshot, state: ControlState, cspSource: string): string {
@@ -63,7 +77,8 @@ function companionControls(state: ControlState): string {
   const rangeControl = state.view === "usage" ? `<a href="command:codexUsage.selectRange">Range: ${escapeHtml(state.range)}</a>` : "";
   const exportControl = state.view === "usage" ? '<a href="command:codexUsage.exportAgentActivityCsv">Export Agent Activity CSV</a>' : "";
   const loadSource = state.view === "storage" ? "storage inventory" : state.cacheHit ? "render cache" : "ledger";
-  return `<nav class="companion-actions" aria-label="Codex Usage controls"><span class="view-switch" aria-label="Report view"><a href="command:codexUsage.showUsageView"${state.view === "usage" ? ' aria-current="page"' : ""}>Usage</a><a href="command:codexUsage.showStorageView"${state.view === "storage" ? ' aria-current="page"' : ""}>Storage</a></span><span class="context-actions">${rangeControl}${exportControl}<a href="command:codexUsage.selectProjects">${projectLabel}</a><a href="command:codexUsage.selectTheme">Theme: ${escapeHtml(titleCase(state.theme))}</a></span><span class="global-actions"><a class="primary" title="Read changed Codex task files into the usage ledger" href="command:codexUsage.captureNow">Capture Usage</a></span><span class="metadata"><span>Last captured ${escapeHtml(formatCaptureDate(state.lastCaptureAt))}</span><span>Loaded in ${state.loadedSeconds.toFixed(2)}s · ${loadSource} · v${escapeHtml(state.version)}</span></span></nav>`;
+  const captureLabel = state.lastCaptureFailed ? "Capture failed" : "Last captured";
+  return `<nav class="companion-actions" aria-label="Codex Usage controls"><span class="view-switch" aria-label="Report view"><a href="command:codexUsage.showUsageView"${state.view === "usage" ? ' aria-current="page"' : ""}>Usage</a><a href="command:codexUsage.showStorageView"${state.view === "storage" ? ' aria-current="page"' : ""}>Storage</a></span><span class="context-actions">${rangeControl}${exportControl}<a href="command:codexUsage.selectProjects">${projectLabel}</a><a href="command:codexUsage.selectTheme">Theme: ${escapeHtml(titleCase(state.theme))}</a></span><span class="global-actions"><a class="primary" title="Read changed Codex task files into the usage ledger" href="command:codexUsage.captureNow">Capture Usage</a></span><span class="metadata"><span>${captureLabel} ${escapeHtml(formatCaptureDate(state.lastCaptureAt))}</span><span>Loaded in ${state.loadedSeconds.toFixed(2)}s · ${loadSource} · v${escapeHtml(state.version)}</span></span></nav>`;
 }
 
 function reportViewHeader(state: ControlState): string {

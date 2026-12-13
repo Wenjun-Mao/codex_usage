@@ -1,8 +1,8 @@
 """One bounded immutable quota preparation, never a connection or mutable report."""
-from pathlib import Path
 from threading import RLock
 
 from codex_usage.dashboard_preparation_tracking import token
+from codex_usage.ledger_snapshot_identity import snapshot_file
 
 # Large raw/pace graphs cost every subsequent GC, including unrelated exports.
 # Keep this optional memo small; persistent report and fit caches serve history.
@@ -14,19 +14,15 @@ _series = {}
 
 
 def identity(connection):
-    from codex_usage.ledger_schema import ReadOnlyLedgerConnection
     # A rolled-back writable transaction can later reuse the same generation
     # for different evidence. Only pinned, mode=ro handles may publish memo data.
-    if not isinstance(connection, ReadOnlyLedgerConnection) or not connection.in_transaction:
+    source = snapshot_file(connection)
+    if source is None:
         return None
     dependency = token(connection)
     if dependency is None:
         return None
-    path = next((row[2] for row in connection.execute("pragma database_list") if row[1] == "main"), "")
-    if not path:
-        return None
-    stat = Path(path).stat()
-    return (str(Path(path).resolve()), stat.st_dev, stat.st_ino, dependency[0], dependency[2])
+    return source, dependency[0], dependency[2]
 
 
 def load(key):
@@ -36,7 +32,7 @@ def load(key):
 
 def store(key, raw, series):
     global _key, _raw, _series
-    if key is None:
+    if key is None or not key[0].matches():
         return
     with _lock:
         if len(raw[0]) > MAX_POINTS:

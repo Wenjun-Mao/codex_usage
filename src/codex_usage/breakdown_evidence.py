@@ -4,6 +4,7 @@ from math import isclose
 
 from codex_usage.allowance_models import QuotaObservation
 from codex_usage.allowance_preparation import AllowancePreparation
+from codex_usage.breakdown_meter_cache import METER_PACK_MIN_ROWS, MeterReadings
 from codex_usage.breakdown_windows import observed_windows
 from codex_usage.breakdown_balances import prepare_balances
 
@@ -15,9 +16,9 @@ def weekly_anchors(status):
                      p.resets_at, p.reset_credits): p for p in anchors}.values())
 
 
-def prepare_evidence(connection, report, now, *, preparation=None):
+def prepare_evidence(connection, report, now, *, preparation=None, packed_meter=False):
     preparation = preparation or AllowancePreparation(connection)
-    points, _, _ = preparation.raw
+    points, provenance, _ = preparation.raw
     anchors = weekly_anchors(report["status"])
     prepared = preparation.pace({(p.limit_id, 10080) for p in points if p.duration_minutes == 10080})
     reason = "weekly live evidence unavailable"
@@ -38,7 +39,20 @@ def prepare_evidence(connection, report, now, *, preparation=None):
                      "plan": evidence.plan, "boundary": evidence.boundary,
                      "full_at": evidence.reported_full_at, "corrections": evidence.corrections}
     # Preserve every reading, identity and source, including conflicting points.
-    captured = [preparation.captures.exported(p) for p in points]
+    directory = preparation.__dict__.get("captures")
+    if packed_meter and len(points) >= METER_PACK_MIN_ROWS:
+        captured = MeterReadings(points, provenance, directory)
+    elif directory is None:
+        labels = {sources: ", ".join(sorted(sources)) for sources in set(provenance.values())}
+        if len(points) == len(provenance):
+            captured = [dict(p.to_dict(), provenance=labels[provenance[p]]) for p in points]
+        else:
+            # Provenance keys retain the first representative of equal raw
+            # observations, matching the eager canonical capture directory.
+            canonical = {p: dict(p.to_dict(), provenance=labels[sources]) for p, sources in provenance.items()}
+            captured = [canonical[p] for p in points]
+    else:
+        captured = [directory.exported(p) for p in points]
     return {"cycle": cycle, "reason": reason, "points": captured,
             "windows": observed_windows(prepared), "balances": prepare_balances(connection),
             "paces": report.get("paces", [])}

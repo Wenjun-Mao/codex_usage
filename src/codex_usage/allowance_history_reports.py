@@ -29,7 +29,7 @@ def render_history(connection, base_html, context, state, status, timezone, sink
     from codex_usage.report_allowance_history import period_history
     scope = digest([context, state])
     key = "allowance-page:" + scope
-    cached = load(connection, key)
+    cached = None if sink.get("repairing_allowance") else load(connection, key)
     if cached is None:
         report = sink.get("allowance")
         if report is None:

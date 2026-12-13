@@ -1,6 +1,7 @@
 """Retained Git authority survives missing Actions history and refuses replay."""
 from copy import deepcopy
 import json
+from threading import Event
 
 import pytest
 
@@ -18,6 +19,32 @@ def test_pinned_origin_and_reachable_intent_precede_any_upload_authority():
     ack = f.journal.anchor(candidate)
     assert ack["commit"] == f.api.heads[f.selected["ref"]]
     assert ack["intent_sha256"] == policy.fingerprint(event["intent"])
+
+
+def test_immutable_tree_reads_overlap_commit_walk_and_keep_complete_order(monkeypatch):
+    fixture = JournalFixture()
+    first = fixture.journal.anchor(fixture.journal.candidate(fixture.event()))
+    second = fixture.journal.anchor(fixture.journal.candidate(fixture.event("win32-x64")))
+    first_commit = first["commit"]
+    newest_tree = fixture.api.commits[second["commit"]]["tree"]["sha"]
+    tree_fetching, ancestor_fetching = Event(), Event()
+    original_json = fixture.api.json
+
+    def capture_overlap(endpoint):
+        if endpoint.endswith(f"/git/trees/{newest_tree}"):
+            tree_fetching.set()
+            assert ancestor_fetching.wait(5)
+        if endpoint.endswith(f"/git/commits/{first_commit}"):
+            assert tree_fetching.wait(5)
+            ancestor_fetching.set()
+        return original_json(endpoint)
+
+    monkeypatch.setattr(fixture.api, "json", capture_overlap)
+    writes = len(fixture.api.writes)
+    snapshot = fixture.journal.read()
+    assert snapshot["head"] == second["commit"]
+    assert [record["commit"] for record in snapshot["records"]] == [first_commit, second["commit"]]
+    assert len(fixture.api.writes) == writes
 
 
 def test_complete_record_size_is_bounded_before_any_git_write():
@@ -99,7 +126,7 @@ def test_lost_append_response_keeps_uncertainty_after_all_actions_evidence_disap
         model.prior_targets(snapshot["records"], changed)
 
 
-@pytest.mark.parametrize("fault", ["missing-ref", "wrong-genesis", "merge", "sequence", "previous", "schema", "namespace", "extra-file", "symlink", "truncated", "blob", "noncanonical"])
+@pytest.mark.parametrize("fault", ["missing-ref", "wrong-genesis", "merge", "sequence", "previous", "schema", "namespace", "extra-file", "symlink", "truncated", "wrong-tree", "blob", "noncanonical"])
 def test_missing_malformed_or_foreign_journal_never_recreates_history(fault):
     f = JournalFixture()
     candidate = f.journal.candidate(f.event())
@@ -130,6 +157,8 @@ def test_missing_malformed_or_foreign_journal_never_recreates_history(fault):
         tree["tree"][0]["mode"] = "120000"
     elif fault == "truncated":
         tree["truncated"] = True
+    elif fault == "wrong-tree":
+        tree["sha"] = "0"*40
     else:
         f.api.blobs[tree["tree"][0]["sha"]]["content"] = "Zm9yZ2Vk"
     count = len(f.api.writes)

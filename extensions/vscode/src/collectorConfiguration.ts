@@ -1,10 +1,9 @@
 import * as vscode from "vscode";
 import type { AgentClient } from "./agentClient";
-import type { AgentSupervisor } from "./agentSupervisor";
 import type { AgentSettings } from "./types";
 import { captureIntervalChoices, captureScheduleMessage, validateCaptureInterval } from "./setupPresentation";
 
-export async function chooseCodexHome(agentSupervisor: AgentSupervisor, refreshStatus: (interactive: boolean) => Promise<void>): Promise<void> {
+export async function chooseCodexHome(configure: (codexHome: string) => Promise<unknown>): Promise<void> {
   const selected = await vscode.window.showOpenDialog({
     title: "Choose CODEX_HOME",
     openLabel: "Use CODEX_HOME",
@@ -17,9 +16,8 @@ export async function chooseCodexHome(agentSupervisor: AgentSupervisor, refreshS
   try {
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: "Starting the Codex Usage collector" },
-      () => agentSupervisor.configureCodexHome(codexHome),
+      () => configure(codexHome),
     );
-    await refreshStatus(false);
     void vscode.window.showInformationMessage(
       "Codex Usage is ready. Scheduled capture runs while VS Code is open; quota snapshots missed while it is closed may not be recoverable.",
     );

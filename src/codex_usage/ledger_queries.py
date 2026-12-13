@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass, field
@@ -39,6 +40,7 @@ class LedgerCoverage:
     total_bytes: int
     captured_bytes: int
     history_gap_sources: int = 0
+    source_state: str = ""
 
     @property
     def complete(self) -> bool:
@@ -114,7 +116,9 @@ class LedgerStatus:
             "last_capture_at": self.last_capture_at,
             "last_capture_outcome": self.last_capture_outcome,
             "last_capture_error": self.last_capture_error,
-            "coverage": self.coverage.to_dict(),
+            "coverage": {**self.coverage.to_dict(), **(
+                {"source_state": self.coverage.source_state} if self.coverage.source_state else {}
+            )},
             "image_backfill": self.image_backfill.to_dict(),
             "plan_allowance": self.plan_allowance,
             "speed": self.speed,
@@ -440,8 +444,14 @@ def _coverage(connection: sqlite3.Connection) -> LedgerCoverage:
     row = connection.execute(
         """
         select count(*) as total_sources,
+               group_concat(case when ledger_sources.is_stale or
+                   coalesce(ledger_generations.captured_size,0) < ledger_sources.size_bytes
+                   then printf('%d:%d:%d:%d:%d',ledger_sources.source_id,ledger_sources.is_missing,
+                       ledger_sources.stale_reason=?,ledger_generations.generation_id,
+                       ledger_sources.size_bytes>coalesce(ledger_generations.captured_size,0)) end) disclosure,
                sum(case when ledger_generations.generation_id is not null then 1 else 0 end) captured_sources,
-               sum(ledger_sources.is_stale) stale_sources,
+               sum(ledger_sources.is_stale or (ledger_sources.is_missing=1 and
+                   ledger_generations.captured_size < ledger_sources.size_bytes)) stale_sources,
                sum(case when ledger_sources.stale_reason = ? or
                     (case when json_valid(p.state_json)
                           then json_type(p.state_json,'$.history_gap_ordinal')='integer' end)
@@ -463,8 +473,12 @@ def _coverage(connection: sqlite3.Connection) -> LedgerCoverage:
         where not (ledger_sources.is_missing = 1 and not exists (
             select 1 from ledger_generations retained where retained.source_id=ledger_sources.source_id
               and retained.status in ('trusted', 'staging')))
-        """, (OPENING_GAP,)
+        """, (OPENING_GAP, OPENING_GAP)
     ).fetchone()
+    # Preflight can invalidate an opening without changing the revision or
+    # aggregate counts. Bind only numeric source states, never paths or errors.
+    states = row["disclosure"]
+    state = hashlib.sha256(",".join(sorted(states.split(","))).encode()).hexdigest() if states else ""
     return LedgerCoverage(
         total_sources=int(row["total_sources"] or 0),
         captured_sources=int(row["captured_sources"] or 0),
@@ -474,4 +488,5 @@ def _coverage(connection: sqlite3.Connection) -> LedgerCoverage:
         total_bytes=int(row["total_bytes"] or 0),
         captured_bytes=int(row["captured_bytes"] or 0),
         history_gap_sources=int(row["history_gap_sources"] or 0),
+        source_state=state,
     )

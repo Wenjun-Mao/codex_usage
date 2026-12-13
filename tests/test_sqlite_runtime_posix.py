@@ -56,3 +56,24 @@ def test_reuse_requires_original_archives_inputs_and_installed_bytes(tmp_path, m
     else:
         with pytest.raises(ValueError):
             builder.validate_saved(saved, tmp_path)
+
+
+@pytest.mark.parametrize("isolate", [False, True])
+def test_native_compiler_does_not_inherit_qualification_bootstrap_linkage(tmp_path, monkeypatch, isolate):
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/setup-python/lib")
+
+    def prepare(source, root):
+        directory = root / source.directory
+        directory.mkdir()
+        for name in ("sqlite3.c", "sqlite3.h", "sqlite3ext.h"):
+            (directory / name).touch()
+        return directory
+
+    def first_compiler_call(arguments, *, cwd, env, log):
+        assert env.get("LD_LIBRARY_PATH") == (None if isolate else "/setup-python/lib")
+        raise RuntimeError("compiler environment observed")
+
+    monkeypatch.setattr(builder, "prepare", prepare)
+    monkeypatch.setattr(builder, "run", first_compiler_call)
+    with pytest.raises(RuntimeError, match="compiler environment observed"):
+        builder.build(tmp_path / "runtime", 1, isolate_bootstrap_linkage=isolate)

@@ -43,6 +43,7 @@ class UsageParseRequest:
     deferred_full_parse_reason: str = ""
     history_sources: tuple[HistorySource, ...] = ()
     allow_missing_history: bool = False
+    guard_replay: bool = False
 
     @property
     def estimated_bytes(self) -> int:
@@ -159,6 +160,7 @@ def _parse_usage_request_with_retry(
                 stop_offset=request.size_bytes,
                 max_bytes=request.max_bytes,
                 history_sources=request.history_sources,
+                guard_replay=request.guard_replay or request.checkpoint.state.rebound_ordinal is not None,
             )
             return generation, None, "full_fallback", str(error)
         return None, appended, "append", ""
@@ -168,5 +170,6 @@ def _parse_usage_request_with_retry(
         max_bytes=request.max_bytes,
         history_sources=request.history_sources,
         allow_missing_history=request.allow_missing_history,
+        guard_replay=request.guard_replay,
     )
     return generation, None, "full", ""

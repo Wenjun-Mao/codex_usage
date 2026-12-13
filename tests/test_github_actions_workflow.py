@@ -150,6 +150,23 @@ def test_release_visual_gate_installs_all_meter_styling_engines() -> None:
     assert "uv run playwright install chromium firefox webkit" in workflow
 
 
+def test_runtime_reuse_requires_a_separate_clean_producer_and_explicit_pin() -> None:
+    text = read_workflow()
+    core = extract_workflow_job(text, "core")
+    package = extract_workflow_job(text, "package")
+    producer = (WORKFLOW.parent / "qualification-runtime.yml").read_text()
+    assert "workflow_dispatch:" in producer and "github.ref == 'refs/heads/main'" in producer
+    assert "contents: read" in producer and ": write" not in producer
+    assert "persist-credentials: false" in producer and "overwrite:" not in producer
+    assert "qualification_runtime.py produce" in producer and "artifact-digest" in producer
+    assert "QUALIFICATION_RUNTIME_LINUX" in core and "uv sync --locked" in core
+    assert "if: matrix.target == 'darwin-arm64'" in package
+    assert "QUALIFICATION_RUNTIME_MACOS" in package
+    assert core.count("runtime-preparation.json") == package.count("runtime-preparation.json") == 1
+    assert "actions/cache" not in producer + text and "uses: actions/download-artifact" not in text
+    assert "VSCE_PAT" not in producer
+
+
 def test_metadata_gates_expensive_jobs_without_replacing_full_coverage() -> None:
     workflow = read_workflow()
     metadata = extract_workflow_job(workflow, "metadata")

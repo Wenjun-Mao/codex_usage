@@ -107,6 +107,7 @@ def install_history_cache(home, report):
     from codex_usage.allowance_probe import QuotaRead
     from codex_usage.allowance_report_codec import encode_report
     from codex_usage.allowance_store import store_read
+    from codex_usage.allowance_usage_continuity import publish
     from codex_usage.ledger_schema import increment_ledger_revision, ledger_revision
 
     bucket = report["status"]["active_buckets"][0]
@@ -118,6 +119,7 @@ def install_history_cache(home, report):
         _, key = _revisions(PRICING_REVISION)
         connection.execute("insert or replace into allowance_report_cache values (?,?,?,?)", (revision, key, 1, encode_report(report)))
         connection.execute("insert or replace into allowance_report_cache values (?,?,?,?)",
-                           (revision, key+":pace-state", 1, json.dumps({"paces": report["paces"]})))
+                           (revision, key+":pace-state", 1,
+                            json.dumps({"paces": report["paces"], "usage_continuity": publish(connection)})))
         connection.commit()
     return datetime.fromisoformat(anchor.timestamp)

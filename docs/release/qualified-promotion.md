@@ -35,6 +35,47 @@ Only authorized, scoped commits/pushes may establish that candidate on `main`.
 
 ## Nonpublishing Qualification
 
+### Qualification Runtime Reuse
+
+Linux core and native Apple Silicon packaging can reuse the compiled CPython,
+OpenSSL and SQLite dependency runtime. By default, both jobs build it from the
+pinned upstream inputs. Windows continues through its native runtime builder.
+The qualification jobs still sync the locked environments, run their complete
+gates and build fresh candidate packages.
+
+For an authorized nonpublishing pilot, dispatch `qualification-runtime.yml`
+on reviewed `main`. Record the producer's source, runner images, wall and
+runner time. After both producer jobs succeed, review the clean producer
+source and both job summaries from the same successful run attempt. If a
+producer job fails, rerun all jobs or dispatch a new producer run, then obtain
+both pins from that successful attempt. A failed-job-only rerun advances the
+run attempt and makes the successful sibling's older pin ineligible.
+A repository maintainer can install a
+reviewed `ARTIFACT_ID:SHA256` from that summary in
+`QUALIFICATION_RUNTIME_LINUX` or `QUALIFICATION_RUNTIME_MACOS`. These
+repository variables are the independent digest authority. The producer
+workflow has read-only repository permission and leaves pin approval to the
+maintainer. Clear a variable to restore its unconditional cold build.
+
+The consumer checks the exact producer run, target, attempt and independently
+pinned artifact bytes before extracting. The runtime must match the canonical
+install prefix, runner image, toolchain, source pins and builder inputs. It
+validates the complete extracted tree, checks the linked runtime and its
+native modules, and launches an empty offline virtual environment before
+accepting a hit. A missing, expired, incompatible or invalid artifact can
+fall back to a fresh build. Transport outages, locked dependency sync and
+package or test failures stop the job at their own steps. The
+core and macOS gate payloads retain `runtime-preparation.json` with build or
+restore status, elapsed time and available input and producer identities.
+
+For acceptance, retain a successful cold qualification, a matched restored
+qualification and a second hit on a fresh runner. Also exercise an invalid
+pin and confirm the clean fallback completes qualification. Record producer
+and pin setup, queue intervals, failed attempts, both platform preparation
+intervals, total runner minutes, hosted freeze and exact-package native replay.
+Run credential-free dry-run promotion with the new proof. Include independent
+public byte checks only in the timing of a separately authorized release.
+
 ### On-Demand Coordinator
 
 Use the retained, committed and pushed `main` candidate. Stage new code/tests

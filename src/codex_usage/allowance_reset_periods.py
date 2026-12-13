@@ -16,7 +16,7 @@ def _edge(before, after, *, exact=None, kind="reset"):
 
 def _confirmed(groups, index, previous, anchor_points):
     group = groups[index]
-    if group.members & anchor_points:
+    if not anchor_points.isdisjoint(group.members):
         return True
     following = next((g for g in groups[index+1:] if not g.conflict and g.reset is not None
                       and g.plan == group.plan), None)
@@ -129,7 +129,7 @@ def reset_periods(captures, live_points, anchors, *, through=None, points=None):
             active.update(observed_end=group.time, end=group.time, meter_end=group.point.used_percent)
             if group.point.used_percent >= 100 and active["saturated_at"] is None:
                 active["saturated_at"] = group.time
-            if group.members & anchor_points:
+            if not anchor_points.isdisjoint(group.members):
                 active["current"] = True
                 active["next_reset"] = group.reset if group.reset is not None and group.reset > group.time else None
             if explicit_reset is not None:

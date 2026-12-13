@@ -11,3 +11,7 @@ class CaptureDirectory:
 
     def exported(self, point):
         return self.captures[self.positions[point]]
+
+    def export_window(self, points):
+        indices = [self.positions[point] for point in points]
+        return [self.captures[index] for index in indices], indices

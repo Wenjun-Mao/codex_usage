@@ -1,5 +1,6 @@
 """Bounded fingerprint evidence for copies of one immutable physical rollout."""
 from dataclasses import dataclass
+import hashlib
 import os
 
 from codex_usage.session_parser_safety import CapturedPrefix, digest_range
@@ -36,6 +37,28 @@ class _MeasuredReader:
 
 def prefix_width(offset):
     return 2 * min(CHECKPOINT_DIGEST_BYTES, offset)
+
+
+def checkpoint_windows(entry, checkpoint, budget):
+    """Return the verified header and counter windows from one stable replacement."""
+    end = checkpoint.byte_offset
+    if not 0 < end <= entry.size_bytes:
+        raise ReplicaEvidenceError("paginated_history_replica_shorter_than_retained_prefix")
+    width = min(CHECKPOINT_DIGEST_BYTES, end)
+    budget.reserve(2 * width)
+    with entry.path.open("rb", buffering=0) as handle:
+        before = os.fstat(handle.fileno())
+        _check_inventory(entry, before)
+        reader = _MeasuredReader(handle, budget)
+        head = reader.read(width)
+        reader.seek(end - width)
+        tail = reader.read(width)
+        _check_stable(entry, before, os.fstat(handle.fileno()))
+    if (len(head) != width or len(tail) != width
+            or hashlib.sha256(head).hexdigest() != checkpoint.head_sha256
+            or hashlib.sha256(tail).hexdigest() != checkpoint.boundary_sha256):
+        raise ReplicaEvidenceError("paginated_history_replica_prefix_conflict")
+    return head, tail, before.st_ctime_ns
 
 
 def capture_prefix(entry, budget):
