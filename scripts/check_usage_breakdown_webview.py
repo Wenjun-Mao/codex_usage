@@ -22,6 +22,7 @@ from usage_breakdown_fixture import breakdown_home
 from breakdown_native_hover import check_native_hover
 from theme_native_journey import theme_journey
 from release.native import bind_evidence, prepare_extension
+from release.process_state import atomic_json
 
 
 def decode(uri):
@@ -189,7 +190,7 @@ async def main():
                     await click(await target.label_for(lambda s: s["view"] == "time" and bool(s["project"])))
                     clicks.append(await target.keyboard("Daily"))
                     theme = await theme_journey(target, root, args.output)
-                    (root / "clicked.json").write_text(json.dumps(clicks))
+                    atomic_json(root / "clicked.json", clicks)
                     await target.close()
                     await browser.close()
                 while not (root / "host-evidence.json").exists():

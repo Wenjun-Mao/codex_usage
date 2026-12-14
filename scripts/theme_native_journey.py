@@ -5,6 +5,7 @@ import json
 import time
 from urllib.parse import unquote
 
+from release.process_state import atomic_json
 from speed_native_target import NativeSpeedTarget, attributes, node_text, nodes, wait_native_state
 
 
@@ -128,7 +129,7 @@ async def theme_journey(target, root, output):
         ('night', None, night), ('day', None, day),
         ('auto', 'Default Dark Modern', ('rgb(31, 31, 31)', 'rgb(204, 204, 204)')),
         ('auto', 'Default Light Modern', day), ('night', None, night)], 1):
-        (root / 'theme-request.json').write_text(json.dumps({'serial': serial, 'theme': theme, 'editorTheme': editor}))
+        atomic_json(root / 'theme-request.json', {'serial': serial, 'theme': theme, 'editorTheme': editor})
         while time.monotonic() < target.deadline:
             assigned_path = root / 'theme-assigned.json'
             if assigned_path.exists():

@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import time
 
+from release.process_state import atomic_json
 from speed_native_target import attributes, node_text, nodes
 
 
@@ -32,7 +33,7 @@ async def deferred_history_journey(target, root, output):
                                      and r['deferred'] is True for r in requests)
     updates = []
     for serial, theme in enumerate(('night', 'day'), 1):
-        (root/'theme-request.json').write_text(json.dumps(dict(serial=serial, theme=theme, phase='unrequested')))
+        atomic_json(root / 'theme-request.json', {'serial': serial, 'theme': theme, 'phase': 'unrequested'})
         while time.monotonic() < target.deadline:
             assigned_path = root/'theme-assigned.json'
             if assigned_path.exists():

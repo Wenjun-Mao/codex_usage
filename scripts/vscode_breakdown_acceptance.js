@@ -4,6 +4,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
 const vscode = require("vscode");
+const { randomUUID } = require("node:crypto");
+
+// The Python reader polls these paths independently, including between
+// phases. Never let it see a newly created or truncated partial record.
+function publishSignal(file, contents) {
+  const temporary = file + "." + randomUUID();
+  try {
+    fs.writeFileSync(temporary, contents, { flag: "wx", mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
+}
 
 exports.run = async function () {
   const root = process.env.CODEX_SPEED_ACCEPTANCE_ROOT;
@@ -33,14 +47,14 @@ exports.run = async function () {
     AgentClient.prototype.get = async function (url) {
       const result = await get.call(this, url);
       if (url.startsWith('/v1/report?')) {
-        fs.writeFileSync(path.join(root, 'last-report.json'), JSON.stringify({
+        publishSignal(path.join(root, 'last-report.json'), JSON.stringify({
           speed: result.speed_navigation, breakdown: result.breakdown_navigation, allowance: result.allowance_navigation,
         }));
         const query = new URLSearchParams(url.split('?')[1]);
         reports.push({ history_mode: query.get('allowance_history'),
           allowance_action: query.has('allowance_action') ? JSON.parse(query.get('allowance_action')) : null,
           deferred: result.allowance_navigation?.deferred === true });
-        fs.writeFileSync(path.join(root, 'report-requests.json'), JSON.stringify(reports));
+        publishSignal(path.join(root, 'report-requests.json'), JSON.stringify(reports));
       }
       return result;
     };
@@ -68,7 +82,7 @@ exports.run = async function () {
     }
     evidence.script_disabled = true;
     evidence.strict_host_validation = true;
-    fs.writeFileSync(path.join(root, "ready.json"), JSON.stringify(evidence));
+    publishSignal(path.join(root, "ready.json"), JSON.stringify(evidence));
     const deadline = Date.now() + 180000;
     const themeSerials = new Map();
     while (!fs.existsSync(path.join(root, "clicked.json"))) {
@@ -84,7 +98,7 @@ exports.run = async function () {
           if (request.theme) await vscode.workspace.getConfiguration('codexUsage').update('theme', request.theme, vscode.ConfigurationTarget.Global);
           const theme = vscode.workspace.getConfiguration('codexUsage').get('theme');
           while (!panel.webview.html.includes(`data-codex-theme="${theme}"`) || !panel.webview.html.includes('Usage &amp; Allowance Breakdown')) await new Promise(resolve => setTimeout(resolve, 10));
-          fs.writeFileSync(path.join(root, 'theme-assigned.json'), JSON.stringify({ phase, serial: request.serial, theme, started, assigned: Date.now() }));
+          publishSignal(path.join(root, 'theme-assigned.json'), JSON.stringify({ phase, serial: request.serial, theme, started, assigned: Date.now() }));
         }
       }
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -95,7 +109,7 @@ exports.run = async function () {
     evidence.startup_capture = "Normal bundled collector startup; synthetic-only RPC override, settled before rendered scope";
     evidence.no_scripts_or_csp_relaxation = true;
   } catch (error) {
-    fs.writeFileSync(path.join(root, "failure.txt"), error.stack || String(error));
+    publishSignal(path.join(root, "failure.txt"), error.stack || String(error));
     throw error;
   } finally {
     restoreClient?.();
@@ -103,5 +117,5 @@ exports.run = async function () {
     panel?.dispose();
     await require(path.join(root, "extension", "out", "extension.js")).deactivate();
   }
-  fs.writeFileSync(path.join(root, "host-evidence.json"), JSON.stringify(evidence, null, 2));
+  publishSignal(path.join(root, "host-evidence.json"), JSON.stringify(evidence, null, 2));
 };
