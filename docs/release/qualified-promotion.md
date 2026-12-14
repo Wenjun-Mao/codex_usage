@@ -41,6 +41,9 @@ Both Linux runtime jobs provision the development headers for libffi, bzip2
 and zlib before compiling CPython. The installed package versions participate
 in the runtime fingerprint. A failed probe reports its last recognized
 checkpoint without forwarding raw subprocess output.
+The POSIX builder also checks the pinned CPython configure results before
+starting PGO/LTO, including SQLite, SSL, bzip2, zlib and ctypes. The post-build
+linkage, native-module, TLS, SQLite and offline-environment checks still run.
 
 Linux core and native Apple Silicon packaging can reuse the compiled CPython,
 OpenSSL and SQLite dependency runtime. By default, both jobs build it from the
@@ -55,7 +58,21 @@ source and both job summaries from the same successful run attempt. If a
 producer job fails, rerun all jobs or dispatch a new producer run, then obtain
 both pins from that successful attempt. A failed-job-only rerun advances the
 run attempt and makes the successful sibling's older pin ineligible.
-A repository maintainer can install a
+
+Before installing the pins, check both against the independently reviewed
+40-character producer SHA, the two recorded summary pins and the local build
+inputs. The following command reads GitHub; it cannot dispatch a workflow,
+install a variable or run code from either archive.
+
+```sh
+uv run --locked python scripts/review_qualification_runtime.py \
+  --run RUN_ID --attempt ATTEMPT --source REVIEWED_SHA \
+  --linux-pin LINUX_ID:SHA256 --macos-pin MACOS_ID:SHA256
+```
+
+Retain the JSON alongside the pilot notes under ignored `output/`. It records
+both job intervals, runner work, image identities, artifact sizes and expiry.
+Review is not a grant of authority. Only an authorized maintainer can install a
 reviewed `ARTIFACT_ID:SHA256` from that summary in
 `QUALIFICATION_RUNTIME_LINUX` or `QUALIFICATION_RUNTIME_MACOS`. These
 repository variables are the independent digest authority. The producer
@@ -72,6 +89,9 @@ fall back to a fresh build. Transport outages, locked dependency sync and
 package or test failures stop the job at their own steps. The
 core and macOS gate payloads retain `runtime-preparation.json` with build or
 restore status, elapsed time and available input and producer identities.
+At freeze and inspection two restores must refer to distinct artifacts from
+one producer run, attempt and source. A clean rebuild of either or both targets
+is valid, but does not establish a matched cache hit.
 
 For acceptance, retain a successful cold qualification, a matched restored
 qualification and a second hit on a fresh runner. Also exercise an invalid
@@ -81,6 +101,19 @@ intervals, total runner minutes, hosted freeze and exact-package native replay.
 Run credential-free dry-run promotion with the new proof. Include independent
 public byte checks only in the timing of a separately authorized release.
 
+Keep the SHA fixed. Use `prepare --runtime-pilot` with separate output
+directories for the cold, fallback and two restored qualifications. The
+selector reads only `QUALIFICATION_RUNTIME_PILOT_LINUX` and
+`QUALIFICATION_RUNTIME_PILOT_MACOS`. Leave both absent for cold. For the
+negative control, change one digest digit on each reviewed pin, preserving
+the artifact IDs. Confirm the fallback reason on both targets. Use both
+reviewed pins for the two hits. Remove trial values even on failure, preserving
+any prior settings. Only enable the normal pair after pilot acceptance and
+authorization. Pilot run titles are rejected at both publication boundaries.
+Reserve the single per-candidate dry-run intent for the selected restored run.
+No automatic dispatch, variable changes, upload, or fresh candidate version
+is part of the review command.
+
 ### On-Demand Coordinator
 
 Use the retained, committed and pushed `main` candidate. Stage new code/tests
@@ -88,8 +121,27 @@ before preflight; unrelated untracked `apps/` and research reports are preserved
 Select the previous verified release tag explicitly:
 
 ```sh
-uv run python scripts/release_process.py preflight --base v2.12.5 --output output/releases/NEXT-process
-uv run python scripts/release_process.py prepare --base v2.12.5 --output output/releases/NEXT-process
+uv run python scripts/release_process.py preflight --base v2.14.0 --output output/releases/NEXT-process
+uv run python scripts/release_process.py prepare --with-dry-run --base v2.14.0 --output output/releases/NEXT-process
+```
+
+`preflight` is local. On a fresh pass, it checks the release, workflow,
+POSIX build and returning-file accounting regressions before launching browsers.
+Hosts with at least eight logical CPUs use two workers for the independent
+breakdown, screenshots/allowance and overlay suites. Speed and hover run alone.
+Set `CODEX_USAGE_PREFLIGHT_WORKERS=1` for a serial comparison (or `2` to opt
+in on smaller hosts). The worker count is part of the reuse identity. Per-suite
+elapsed times overlap; compare `visual_wall_seconds`, not their sum.
+
+`prepare --with-dry-run` requires authorization for both workflows. It checks
+the completed qualification locally, checks main again and compares that exact
+inspection with the hosted credential-free dry run in the same invocation.
+It stops before any tag or publication. For a qualification alone omit
+`--with-dry-run`. A later standalone `scripts/release_process.py dry-run`
+always inspects again. A conflicting earlier dry-run intent stops combined
+preparation before dispatch. Resume in the original process directory.
+
+```sh
 uv run python scripts/release_process.py dry-run --run RUN_ID --attempt ATTEMPT --output output/releases/NEXT-process
 ```
 
@@ -118,6 +170,43 @@ The checkout-wide lock covers different output directories. A new output cannot
 erase prior publication intent. Recheck failed workflows or uploads manually
 before any new side effect; catalog absence never permits re-upload.
 
+### Timing A Release
+
+See the [3.1 release measurements](../plans/performance-3.1-release.md) for
+the 2.14.0 baseline, local comparisons, pilot targets and limitations.
+
+List all candidate directories for one version in chronological order,
+including failed candidates. Use an explicit approval timestamp with offset
+only when it was observed. Add `--json` for machine-readable job intervals.
+
+```sh
+uv run python scripts/release_timeline.py output/releases/FIRST-process output/releases/FINAL-process
+```
+
+The reader works offline. It counts wall time from the first intent and from
+the final intent separately, reports overlapping runner time, and never treats
+an absent interval as zero. The coordinator retains failed-job diagnostics
+when available. The last parallel job is based on finish offsets from the
+same workflow creation time. It is shown only with complete, successful
+parallel job clocks. The longest visual interval includes eligibility wait
+and execution; on older records it need not be the job that finished last.
+The optional `inspection/runtime-timing.json` reads the original
+verified receipts; it does not participate in the proof. Compare matched
+successful runs and report producer, setup, failed attempts, operator and queue
+time separately. Do not add parallel build times to estimate wall savings.
+
+After a successful promotion, the verifier reopens the dry-run evidence and
+compares it with the complete fresh qualification from publication validation.
+The verifier reads both public packages concurrently after both catalog
+entries are ready. Each must match its catalog, original qualified bytes,
+size and hash before either result is recorded. The public timestamp follows
+both checks. `public/verification-timing.json` separates catalog polling from
+downloads; the first successful observation survives later verification.
+Older timestamps measured catalog readiness only. A dry run, timing file or
+saved verdict never authorizes publishing.
+
+### Journal Setup (Historical)
+
 The fixed journals have already been initialized and pinned in
 `scripts/release/journal-origins.json`. The following commands document that
 one-time operation, not a normal release step; do not rerun them:
@@ -141,6 +230,11 @@ gh workflow run journal-pilot.yml --ref main
 It writes only the synthetic journal, proves server refusal of a stale sibling,
 and checks replay rejection. No Marketplace PAT, release tag or settings change
 is involved. Production events start at 2.12.3, not previously published versions.
+
+### Manual Nonpublishing Qualification
+
+Use this alternative only for an explicitly authorized new dispatch. Never
+run it to repeat an uncertain coordinator request.
 
 ```sh
 gh workflow run package-vsix.yml --ref main

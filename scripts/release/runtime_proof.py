@@ -54,3 +54,19 @@ def bind_evidence(metadata, files, gate, origin):
         require(RUNTIME_EVIDENCE in files, "Missing runtime preparation proof")
         metadata["runtime_preparation"] = validate_evidence(
             gate, json.loads(files[RUNTIME_EVIDENCE]), origin, metadata["files"])
+
+
+def runtime_pair(proofs):
+    """Combine independently verified receipts; a clean fallback needs no pin."""
+    pair = {target: proofs[gate]["receipt"]["manifest"]["runtime_preparation"]
+        for gate, target in RUNTIME_TARGETS.items()}
+    restored = [entry for entry in pair.values() if entry["mode"] == "restored"]
+    if len(restored) == 2:
+        linux, mac = restored
+        require(linux["producer"] == mac["producer"],
+            "Restored runtimes must share a successful producer run and attempt")
+        require(linux["artifact_id"] != mac["artifact_id"]
+            and linux["artifact_sha256"] != mac["artifact_sha256"]
+            and linux["input_sha256"] != mac["input_sha256"],
+            "Distinct targets require independent runtime artifacts and inputs")
+    return pair

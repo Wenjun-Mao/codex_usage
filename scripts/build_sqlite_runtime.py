@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 
+from check_qualification_runtime import COMMON_MODULES, PLATFORM_MODULES
 from runtime_sources import OPENSSL, PYTHON, SQLITE, prepare, verify_archive
 
 
@@ -60,6 +61,21 @@ def validate_saved(saved, root):
             raise ValueError('Native build input changed; use a fresh --output directory')
     for source in (SQLITE, PYTHON, OPENSSL):
         verify_archive(source, root)
+
+
+def check_configured_modules(python_build):
+    """Catch an incomplete CPython configure before its expensive PGO/LTO build."""
+    required = {f"MODULE_{name.upper()}_STATE": name
+        for name in (*COMMON_MODULES, *PLATFORM_MODULES.get(sys.platform, ())) if "." not in name}
+    present = set()
+    for line in (python_build / "Makefile").read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() in required and value.strip() == "yes":
+            present.add(key.strip())
+    missing = sorted(required[key] for key in required.keys() - present)
+    if missing:
+        raise ValueError("CPython configure did not enable required modules: "
+            + ", ".join(missing) + "; check python-build/config.log before rebuilding")
 
 
 def build(root, jobs, *, isolate_bootstrap_linkage=False):
@@ -120,6 +136,7 @@ def build(root, jobs, *, isolate_bootstrap_linkage=False):
     run([python_source / "configure", f"--prefix={prefix}", "--enable-shared",
          "--enable-optimizations", "--with-lto", "--with-ensurepip=no", "--with-pkg-config=no",
          f"--with-openssl={prefix}", "--with-openssl-rpath=auto"], cwd=python_build, env=env, log=log)
+    check_configured_modules(python_build)
     run(["make", f"-j{jobs}"], cwd=python_build, env=env, log=log)
     run(["make", "install"], cwd=python_build, env=env, log=log)
     result = subprocess.run([str(python), str(ROOT / "scripts/check_sqlite_runtime.py")],

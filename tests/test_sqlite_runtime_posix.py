@@ -58,6 +58,23 @@ def test_reuse_requires_original_archives_inputs_and_installed_bytes(tmp_path, m
             builder.validate_saved(saved, tmp_path)
 
 
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_required_native_modules_checked_against_configure_results(tmp_path, monkeypatch, platform):
+    monkeypatch.setattr(builder.sys, "platform", platform)
+    modules = [name for name in (*builder.COMMON_MODULES, *builder.PLATFORM_MODULES[platform])
+        if "." not in name]
+    makefile = tmp_path / "Makefile"
+    text = "".join(f"MODULE_{name.upper()}_STATE=yes\n" for name in modules)
+    makefile.write_text(text + "MODULE__TKINTER_STATE=missing\n")
+    builder.check_configured_modules(tmp_path)
+    for name in modules:
+        key = f"MODULE_{name.upper()}_STATE="
+        for value in ["disabled", "missing", "n/a", None]:
+            makefile.write_text(text.replace(key + "yes", key + value if value else ""))
+            with pytest.raises(ValueError, match=f"required modules: {name};"):
+                builder.check_configured_modules(tmp_path)
+
+
 def test_linux_configure_can_resolve_pinned_sqlite_without_system_devel_package(tmp_path, monkeypatch):
     monkeypatch.setattr(builder.sys, "platform", "linux")
     root = tmp_path / "runtime"
@@ -74,10 +91,12 @@ def test_linux_configure_can_resolve_pinned_sqlite_without_system_devel_package(
             private = root / "install/lib"
             assert env["LDFLAGS"].split() == [f"-L{private}", f"-Wl,-rpath,{private}"]
             assert env["LIBSQLITE3_LIBS"] == f"{private}/libsqlite3.a -lm"
-            raise RuntimeError("verified configure arguments")
+            (cwd / "Makefile").write_text("MODULE__SQLITE3_STATE=missing\n")
+        elif cwd == root / "python-build":
+            pytest.fail("must stop before compiling the incomplete Python")
 
     monkeypatch.setattr(builder, "run", configure)
-    with pytest.raises(RuntimeError, match="verified configure arguments"):
+    with pytest.raises(ValueError, match="required modules: .*_sqlite3"):
         builder.build(root, 1, isolate_bootstrap_linkage=True)
 
 

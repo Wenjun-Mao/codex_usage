@@ -25,6 +25,11 @@ def main():
         p.add_argument("--wait-seconds", type=int, default=1800)
         if mode in ("preflight", "prepare"):
             p.add_argument("--reuse", type=Path)
+        if mode == "prepare":
+            p.add_argument("--runtime-pilot", action="store_true",
+                help="Use the nonpublishable pilot with separate repository-controlled runtime pins")
+            p.add_argument("--with-dry-run", action="store_true",
+                help="Also validate this exact qualification without publishing or creating a tag")
         if mode in ("dry-run", "promote"):
             p.add_argument("--run", type=positive, required=True)
             p.add_argument("--attempt", type=positive, required=True)
@@ -45,7 +50,7 @@ def main():
         flow = Coordinator(progress, seconds=args.wait_seconds)
         try:
             if args.mode == "prepare":
-                flow.prepare(args.base, reuse=args.reuse)
+                flow.prepare(args.base, reuse=args.reuse, with_dry_run=args.with_dry_run, runtime_pilot=args.runtime_pilot)
             elif args.mode == "dry-run":
                 flow.dry_run(args.run, args.attempt, allow=True)
             elif args.mode == "promote":

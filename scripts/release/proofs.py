@@ -1,5 +1,8 @@
 """Validate original producer execution, not copied latest-attempt job records."""
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from hashlib import sha256
+from itertools import batched, groupby
 import json
 import re
 
@@ -9,11 +12,33 @@ from verification.hover_process import validate_process
 from run_visual_suite import SCRIPTS
 
 from .archives import inspect_payload
-from .policy import GATES, JOBS, REPOSITORY, SCHEMA, TARGETS, WORKFLOW, positive, require
+from .policy import GATES, JOBS, REPOSITORY, SCHEMA, TARGETS, WORKFLOW, canonical, digest, positive, require
 from .producer import MARKER, artifact_name, validate_payload
 from .git_journal import Journal
 from .latency_context import timing_fields, validate_context, validate_timing_fields
-from .runtime_proof import RUNTIME_TARGETS, validate_evidence
+from .runtime_proof import RUNTIME_TARGETS, runtime_pair, validate_evidence
+
+GATE_READ_WORKERS = 3
+
+
+def _receipt_key(gate, artifact_id, artifact_digest):
+    require(isinstance(gate, str) and gate in JOBS, "Unknown producer gate")
+    return gate, positive(artifact_id), digest(artifact_digest)
+
+
+def _ordered_proofs(gates, inspect):
+    # Drain each bounded batch in input order, including validation failures.
+    # Hover reads live journal heads; run it alone on the caller's thread.
+    proofs = {}
+    with ThreadPoolExecutor(max_workers=GATE_READ_WORKERS) as pool:
+        for live, group in groupby(gates, key=lambda gate: gate == "visual-hover"):
+            if live:
+                for gate in group:
+                    proofs[gate] = inspect(gate)
+            else:
+                for batch in batched(group, GATE_READ_WORKERS):
+                    proofs.update(zip(batch, pool.map(inspect, batch), strict=True))
+    return proofs
 
 
 def unique_job(jobs, name):
@@ -63,13 +88,25 @@ class Proofs:
         self.contract, self.version = contract, version
         self.selected_jobs = api.jobs(self.run_id, self.attempt)
         self.inventory = api.artifacts(self.run_id)
-        self.cache = {}
+        self._packages = {}
+        self.runtime_preparation = None
         self.journal = journal or Journal(api)
 
     def receipt(self, gate, artifact_id, artifact_digest, *, payload=False):
-        cache_key = (gate, positive(artifact_id), artifact_digest, payload)
-        if cache_key in self.cache:
-            return self.cache[cache_key]
+        require(type(payload) is bool, "Invalid payload selection")
+        key = _receipt_key(gate, artifact_id, artifact_digest)
+        proof = self._packages.get(key)
+        if proof is None:
+            proof = self._read_receipt(*key)
+        files = self._payload(proof) if payload else None
+        if gate.startswith("package-"):
+            # Keep only the private, verified declaration in this reader. Callers
+            # may mutate their copy; a later upgrade always reopens the payload.
+            self._packages[key] = proof
+            proof = deepcopy(proof)
+        return {**proof, "files": files}
+
+    def _read_receipt(self, gate, artifact_id, artifact_digest):
         record, archive = self.api.artifact(artifact_id, artifact_digest, self.run)
         require(set(archive) == {"receipt.json"}, "Foreign receipt archive")
         receipt_data = archive["receipt.json"]
@@ -89,8 +126,10 @@ class Proofs:
         require((original["started_at"], original["completed_at"]) ==
             (selected["started_at"], selected["completed_at"]), "Stale producer evidence after a newer execution")
         check_marker(self.api.logs(original["id"]), {"gate": gate, "run": self.run_id, "attempt": attempt,
-            "receipt_id": positive(artifact_id), "receipt_digest": artifact_digest})
+            "receipt_id": artifact_id, "receipt_digest": artifact_digest})
         uploaded = receipt["payload"]
+        positive(uploaded["id"])
+        digest(uploaded["digest"])
         matches = [row for row in self.inventory if row["id"] == uploaded["id"]]
         require(len(matches) == 1 and matches[0]["name"] == artifact_name("payload", gate, self.run_id, attempt)
             and matches[0]["expired"] is False and matches[0]["digest"] == "sha256:" + uploaded["digest"],
@@ -110,21 +149,23 @@ class Proofs:
                         source=receipt["source"], origin=origin, journal=self.journal)
                     validate_summary(manifest["visual"][child].get("observation_summary"), policy=policy)
                     validate_process(manifest["visual"][child].get("process"))
-        files = None
-        if payload:
-            _, transport = self.api.artifact(uploaded["id"], uploaded["digest"], self.run)
-            require(set(transport) == {"payload.zip"}, "Foreign payload archive")
-            metadata, files = inspect_payload(transport["payload.zip"], gate, receipt["source"])
-            require(validate_payload(metadata, files, gate, origin=origin, journal=self.journal) == manifest,
-                "Producer payload/declaration mismatch")
-        result = {"receipt_id": positive(artifact_id), "receipt_digest": artifact_digest,
+        return {"receipt_id": artifact_id, "receipt_digest": artifact_digest,
             "receipt_sha256": sha256(receipt_data).hexdigest(), "originating_attempt": attempt,
             "producer_job_id": original["id"], "selected_job_id": selected["id"],
-            "receipt": receipt, "files": files}
-        self.cache[cache_key] = result
-        return result
+            "receipt": receipt}
 
-    def resolve(self, gate, *, payload=False):
+    def _payload(self, proof):
+        receipt = proof["receipt"]
+        gate, uploaded = receipt["gate"], receipt["payload"]
+        _, transport = self.api.artifact(uploaded["id"], uploaded["digest"], self.run)
+        require(set(transport) == {"payload.zip"}, "Foreign payload archive")
+        metadata, files = inspect_payload(transport["payload.zip"], gate, receipt["source"])
+        journal = self.journal if gate == "visual-hover" else None
+        require(validate_payload(metadata, files, gate, origin=receipt["origin"], journal=journal)
+            == receipt["manifest"], "Producer payload/declaration mismatch")
+        return files
+
+    def _latest(self, gate):
         unique_job(self.selected_jobs, JOBS[gate])
         candidates = []
         for row in self.inventory:
@@ -136,17 +177,29 @@ class Proofs:
         matches = [row for attempt, row in candidates if attempt == latest]
         require(len(matches) == 1, "Ambiguous producer receipt")
         row = matches[0]
-        require(row.get("digest", "").startswith("sha256:"), "Missing immutable receipt digest")
-        return self.receipt(gate, row["id"], row["digest"].removeprefix("sha256:"), payload=payload)
+        require(isinstance(row.get("digest"), str) and row["digest"].startswith("sha256:"),
+            "Missing immutable receipt digest")
+        return _receipt_key(gate, row["id"], row["digest"].removeprefix("sha256:"))
+
+    def resolve(self, gate, *, payload=False):
+        return self.receipt(*self._latest(gate), payload=payload)
 
     @staticmethod
     def reference(proof):
         return {key: value for key, value in proof.items() if key not in ("receipt", "files", "selected_job_id")}
 
     def freeze(self):
-        proofs = {gate: self.resolve(gate, payload=True) for gate in GATES}
+        def inspect(gate):
+            proof = self._read_receipt(*self._latest(gate))
+            self._payload(proof)
+            return proof
+
+        self._packages.clear()
+        self.runtime_preparation = None
+        proofs = _ordered_proofs(GATES, inspect)
         sources = [proof["receipt"]["source"] for proof in proofs.values()]
         require(all(source == sources[0] for source in sources), "Mixed qualification sources")
+        runtime_pair(proofs)
         reference = proofs["visual-hover"]["receipt"]["manifest"]["visual"]["hover"]["timing_context"]["binding"]
         return {"schema": SCHEMA, "source": sources[0], "run": self.run_id,
             **timing_fields(sources[0], reference, journal=self.journal),
@@ -155,6 +208,8 @@ class Proofs:
             "packages": {target: proofs[f"package-{target}"]["receipt"]["manifest"]["package"] for target in TARGETS}}
 
     def hosted(self):
+        self._packages.clear()
+        self.runtime_preparation = None
         hosted = self.resolve("hosted", payload=True)
         files = hosted["files"]
         require("hosted.json" in files, "Missing frozen hosted manifest")
@@ -162,13 +217,24 @@ class Proofs:
         require(manifest.get("schema") == SCHEMA and manifest.get("source") == hosted["receipt"]["source"]
             and manifest.get("run") == self.run_id and set(manifest.get("gates", {})) == set(GATES),
             "Foreign or incomplete hosted manifest")
-        for gate, reference in manifest["gates"].items():
-            proof = self.receipt(gate, reference["receipt_id"], reference["receipt_digest"],
-                payload=gate == "visual-hover")
-            require(self.reference(proof) == reference, "Frozen producer identity mismatch")
+
+        def inspect(gate):
+            reference = manifest["gates"][gate]
+            proof = self._read_receipt(*_receipt_key(gate, reference["receipt_id"], reference["receipt_digest"]))
+            if gate == "visual-hover":
+                self._payload(proof)
+            require(canonical(self.reference(proof)) == canonical(reference), "Frozen producer identity mismatch")
             if gate == "visual-hover":
                 context = proof["receipt"]["manifest"]["visual"]["hover"]["timing_context"]
                 require(validate_timing_fields(manifest, journal=self.journal) == timing_fields(
                     manifest["source"], context["binding"], journal=self.journal),
                     "Frozen timing policy differs from raw producer proof")
+            return proof
+
+        proofs = _ordered_proofs(manifest["gates"], inspect)
+        self.runtime_preparation = runtime_pair(proofs)
+        for target in TARGETS:
+            gate = f"package-{target}"
+            proof = proofs[gate]
+            self._packages[(gate, proof["receipt_id"], proof["receipt_digest"])] = proof
         return hosted, manifest

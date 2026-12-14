@@ -4,7 +4,8 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
-const { root, targets, digest, publicClient, targetEntry } = require('./release/marketplace.cjs');
+const { root, publicClient } = require('./release/marketplace.cjs');
+const { verifyDownloads } = require('./release/public_verification.cjs');
 
 async function main() {
   const { values } = parseArgs({ options: Object.fromEntries([
@@ -42,32 +43,11 @@ async function main() {
   assert.equal(publication.head_sha, qualified.source.sha);
   execFileSync('uv', ['run', 'python', 'scripts/publication_intent.py', 'verify-complete', '--directory', directory],
     { cwd: root, stdio: 'inherit' });
-  const catalog = publicClient();
-  const deadline = Date.now() + 30 * 60 * 1000;
-  let current;
-  while (Date.now() < deadline) {
-    current = await catalog();
-    await fs.writeFile(path.join(directory, 'catalog.json'), JSON.stringify(current, null, 2) + '\n');
-    if (targets.every(target => current.versions.some(row => row.version === qualified.source.version &&
-      row.targetPlatform === target && (row.flags & 1)))) break;
-    console.log('Awaiting validated official entries; no re-upload');
-    await new Promise(resolve => setTimeout(resolve, 30000));
-  }
+  const downloads = await verifyDownloads({ directory, qualified, catalog: publicClient() });
   const evidence = { schema: 1, version: qualified.source.version, tag: qualified.tag,
-    commit: qualified.source.sha, verifiedAt: new Date().toISOString(),
-    qualificationRun: qualified.qualification_run, qualificationAttempt: qualified.qualification_attempt,
-    promotionRun: publication.id, promotionAttempt: publication.run_attempt, targets: [] };
-  for (const target of targets) {
-    const entry = await targetEntry(current, qualified.source.version, target);
-    assert(entry, `Missing public ${target}`);
-    assert.equal(entry.sha256, qualified.manifest.packages[target].sha256, `Public/qualified mismatch ${target}`);
-    const local = await fs.readFile(path.join(directory, `codex-usage-companion-${target}.vsix`));
-    assert.equal(entry.sha256, digest(local));
-    await fs.writeFile(path.join(directory, `official-${target}.vsix`), entry.contents);
-    const { contents, ...metadata } = entry;
-    evidence.targets.push({ ...metadata, qualifiedArtifactEqual: true, catalogHashEqual: true });
-    console.log(`${target}: public = qualified package = catalog hash`);
-  }
+    commit: qualified.source.sha, qualificationRun: qualified.qualification_run,
+    qualificationAttempt: qualified.qualification_attempt, promotionRun: publication.id,
+    promotionAttempt: publication.run_attempt, ...downloads };
   await fs.writeFile(path.join(directory, 'verification.json'), JSON.stringify(evidence, null, 2) + '\n');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

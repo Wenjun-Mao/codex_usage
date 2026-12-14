@@ -8,6 +8,14 @@ from .policy import REPOSITORY, WORKFLOW, PROMOTION_WORKFLOW, positive, require
 from .process_state import Pending, command, now
 
 
+class WorkflowFailed(ValueError):
+    """A correlated terminal run, not an interruption or a dispatch retry."""
+
+    def __init__(self, run):
+        self.run = run
+        super().__init__(f"Workflow {run['id']} ended {run['conclusion']}; inspect diagnostics")
+
+
 def request_id(value, *, optional=False):
     if optional and value == "":
         return value
@@ -20,6 +28,11 @@ def fresh_run(api, run_id):
     return json.loads(api.raw(f"{api.prefix}/actions/runs/{positive(run_id)}"))
 
 
+def require_normal_qualification(run):
+    require(run.get("display_title", "").startswith("Qualify Codex Usage VSIX ref=main probe=false request="),
+        "Publication requires a normal qualification, never a runtime pilot")
+
+
 def validate_run(run, operation, candidate):
     require(run.get("repository", {}).get("full_name") == REPOSITORY
         and run.get("head_repository", {}).get("id") == run["repository"]["id"]
@@ -28,7 +41,9 @@ def validate_run(run, operation, candidate):
         and positive(run.get("run_attempt")) == 1, "Run source/repository/workflow/ref/attempt differs")
     token = request_id(operation["request_id"])
     if operation["workflow"] == WORKFLOW:
-        title = f"Qualify Codex Usage VSIX ref={operation['ref']} probe=false request={token}"
+        require(operation["fields"] in ({}, {"runtime_pilot": "true"}), "Unexpected qualification inputs")
+        purpose = "Runtime pilot" if operation["fields"] else "Qualify"
+        title = f"{purpose} Codex Usage VSIX ref={operation['ref']} probe=false request={token}"
     else:
         fields = operation["fields"]
         require(set(fields) == {"qualification_run", "qualification_attempt", "dry_run"}
@@ -68,7 +83,8 @@ def observe(api, operation, candidate, *, seconds=1800, poll=10, clock=monotonic
             validate_run(run, operation, candidate)
             operation["run"] = run["id"]
             if run["status"] == "completed":
-                require(run["conclusion"] == "success", f"Workflow {run['id']} ended {run['conclusion']}; inspect diagnostics")
+                if run["conclusion"] != "success":
+                    raise WorkflowFailed(run)
                 return run
         if clock() >= deadline:
             raise Pending("Workflow pending or dispatch unacknowledged; resume observation, do not redispatch")
@@ -98,7 +114,7 @@ def dispatch(progress, api, name, *, workflow, ref, fields=None, allow=False, ru
     args = ["gh", "workflow", "run", workflow.rsplit("/", 1)[-1], "--repo", REPOSITORY,
         "--ref", ref, "--raw-field", "request_id=" + operation["request_id"]]
     for key, value in sorted(operation["fields"].items()):
-        args.extend(["--field" if key == "dry_run" else "--raw-field", f"{key}={value}"])
+        args.extend(["--field" if key in ("dry_run", "runtime_pilot") else "--raw-field", f"{key}={value}"])
     try:
         run_command(args, capture=True, timeout=120)
     except Exception:

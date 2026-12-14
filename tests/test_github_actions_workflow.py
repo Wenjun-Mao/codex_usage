@@ -181,10 +181,25 @@ def test_runtime_reuse_requires_a_separate_clean_producer_and_explicit_pin() -> 
     assert "VSCE_PAT" not in producer
 
 
+def test_pilot_reads_only_independent_pins_and_cannot_fall_through_to_defaults() -> None:
+    workflow = read_workflow()
+    assert "inputs.runtime_pilot && 'Runtime pilot' || 'Qualify'" in workflow
+    pilot = workflow.split("      runtime_pilot:", 1)[1].split("      fail_case:", 1)[0]
+    assert "type: boolean" in pilot and "default: false" in pilot
+    for job, name in (("core", "LINUX"), ("package", "MACOS")):
+        text = extract_workflow_job(workflow, job)
+        assert f"vars[inputs.runtime_pilot && 'QUALIFICATION_RUNTIME_PILOT_{name}' || 'QUALIFICATION_RUNTIME_{name}']" in text
+        assert text.count("CODEX_USAGE_RUNTIME_ARTIFACT_PIN:") == 1
+
+
 def test_metadata_gates_expensive_jobs_without_replacing_full_coverage() -> None:
     workflow = read_workflow()
     metadata = extract_workflow_job(workflow, "metadata")
     assert "tests/test_release_history.py tests/test_github_actions_workflow.py" in metadata
+    for early_check in ("tests/test_sqlite_runtime_posix.py",
+                        "tests/test_continuation_prefix.py::test_returning_checkpoint_inode_requires_an_exact_repair"):
+        assert metadata.index("--qualification-scope metadata") < metadata.index(early_check) < metadata.index(
+            "Prepare metadata proof")
     core = extract_workflow_job(workflow, "core")
     assert "fetch-depth: 0" in core
     assert "scripts/check_speed_parity.py" in core and "scripts/check_speed_work.py" in core

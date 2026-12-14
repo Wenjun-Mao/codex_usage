@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 from release.archives import make_payload
 from release.github import GitHub
@@ -13,6 +14,7 @@ from release.native import validate_native, write_native_input
 from release.policy import JOBS, PROMOTION_BLOCKER, PROMOTION_ENABLED, PROMOTION_WORKFLOW, REPOSITORY, ROOT, SCHEMA, TARGETS, canonical, contract_blobs, contract_identity, fingerprint, package_version, positive, require
 from release.producer import make_receipt, marker, source_context
 from release.proofs import Proofs
+from release.process_runs import require_normal_qualification
 from release.latency_context import validate_timing_fields
 
 
@@ -124,6 +126,9 @@ def parser():
         command.add_argument("--run", type=positive, required=True)
         command.add_argument("--attempt", type=positive, required=True)
         command.add_argument("--output", type=Path, required=True)
+        if name == "inspect":
+            command.add_argument("--runtime-timing", action="store_true",
+                help="Also write local runtime timing observations outside the qualification manifest")
         if name == "validate-publication":
             command.add_argument("--ref", required=True)
             command.add_argument("--promotion-run", type=positive, required=True)
@@ -173,7 +178,15 @@ def main(argv=None):
             fetch_package(proofs, hosted, manifest, args.output)
         else:
             result = inspect_qualified(proofs, args.output)
+            if args.command == "inspect" and args.runtime_timing:
+                try:
+                    write_json(args.output / "runtime-timing.json", {"schema": 1, "run": args.run,
+                        "attempt": args.attempt, "manifest_sha256": result["manifest_sha256"],
+                        "runtime_preparation": proofs.runtime_preparation})
+                except OSError:
+                    print("Optional runtime timing unavailable", file=sys.stderr)
             if args.command == "validate-publication":
+                require_normal_qualification(proofs.run)
                 validate_timing_fields(result, journal=proofs.journal, publication=True)
                 result["promotion"] = check_promotion_dispatch(proofs.api, result["source"], args.ref,
                     args.promotion_run, args.promotion_attempt)

@@ -80,6 +80,7 @@ class FixtureAPI(GitHub):
         self.run_data = {"id": 77, "run_attempt": 1, "head_sha": self.source["sha"],
             "repository": {"id": 123, "full_name": policy.REPOSITORY}, "head_repository": {"id": 123},
             "event": "workflow_dispatch", "path": policy.WORKFLOW, "head_branch": "main",
+            "display_title": "Qualify Codex Usage VSIX ref=main probe=false request=",
             "status": "completed", "conclusion": "success"}
         self.blobs = {policy.WORKFLOW: "f" * 40, policy.PROMOTION_WORKFLOW: "c" * 40,
             "extensions/vscode/scripts/cliEntrypoints.js": "e" * 40}

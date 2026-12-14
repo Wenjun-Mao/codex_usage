@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+import qualification_fixture
 from qualification_fixture import FixtureAPI, GitHub, archives, policy, producer
 from release_tooling_support import load_tool
 
@@ -101,3 +102,42 @@ def test_runtime_preparation_evidence_is_required_and_bound_in_original_receipt(
         metadata["files"][fields.RUNTIME_EVIDENCE] = archives.file_identity(files[fields.RUNTIME_EVIDENCE])
     with pytest.raises(ValueError):
         producer.validate_payload(metadata, files, gate, origin=origin)
+
+
+def restored_pair():
+    fields = load_tool("release.runtime_proof")
+    return {target: {"schema": 1, "target": target, "mode": "restored", "seconds": i + .1,
+        "input_sha256": str(i) * 64, "artifact_sha256": str(i + 2) * 64, "artifact_id": i,
+        "producer": {"run": 321, "attempt": 3, "source": "b" * 40, "workflow": fields.PRODUCER_WORKFLOW}}
+        for i, target in enumerate(fields.RUNTIME_TARGETS.values(), 1)}
+
+
+@pytest.mark.parametrize("fault", ["run", "attempt", "source", "artifact_id", "artifact_sha256", "input_sha256"])
+def test_freeze_rejects_individually_valid_but_inconsistent_pins(monkeypatch, fault):
+    pair = restored_pair()
+    mac = pair["macos-package"]
+    if fault in mac["producer"]:
+        mac["producer"][fault] = {"run": 99, "attempt": 2, "source": "a" * 40}[fault]
+    else:
+        mac[fault] = pair["linux-core"][fault]
+    monkeypatch.setattr(qualification_fixture, "runtime_evidence",
+        lambda target: {"runtime-preparation.json": policy.canonical(pair[target])})
+    with pytest.raises(ValueError, match="successful producer|Distinct targets"):
+        FixtureAPI().reader().freeze()
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_hosted_runtime_timing_is_read_from_both_receipts_without_changing_manifest(monkeypatch, fallback):
+    pair = restored_pair()
+    if fallback:
+        pair["linux-core"] = {"schema": 1, "target": "linux-core", "mode": "built",
+            "reason": "producer-or-download/ValueError", "seconds": 592, "input_sha256": "a" * 64}
+    monkeypatch.setattr(qualification_fixture, "runtime_evidence",
+        lambda target: {"runtime-preparation.json": policy.canonical(pair[target])})
+    api = FixtureAPI()
+    manifest = api.reader().freeze()
+    assert "runtime_preparation" not in manifest
+    api.add_gate("hosted", {"hosted.json": policy.canonical(manifest)})
+    reader = api.reader()
+    assert reader.hosted()[1] == manifest
+    assert reader.runtime_preparation == pair

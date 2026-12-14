@@ -1,8 +1,10 @@
 """Read-only GitHub API with explicit archive digests and paginated inventories."""
+from concurrent.futures import Future
 from hashlib import sha256
 import json
 import os
 import subprocess
+from threading import Lock
 
 from .archives import zip_files
 from .policy import MAX_ARCHIVE, REPOSITORY, digest, positive, require
@@ -14,6 +16,8 @@ class GitHub:
         self.repo = REPOSITORY
         self.prefix = f"repos/{self.repo}"
         self._cache = {}
+        self._pending = {}
+        self._cache_lock = Lock()
 
     def raw(self, endpoint):
         result = subprocess.run(["gh", "api", "--hostname", "github.com", "--allow-escape-sequences", endpoint],
@@ -22,9 +26,30 @@ class GitHub:
         return result.stdout
 
     def json(self, endpoint):
-        if endpoint not in self._cache:
-            self._cache[endpoint] = json.loads(self.raw(endpoint))
-        return self._cache[endpoint]
+        # Copied gates can request the same original-attempt page concurrently.
+        # Share that read, never the lock across transport or unrelated endpoints.
+        with self._cache_lock:
+            if endpoint in self._cache:
+                return self._cache[endpoint]
+            first = endpoint not in self._pending
+            if first:
+                self._pending[endpoint] = Future()
+            response = self._pending[endpoint]
+        if not first:
+            return response.result()
+        try:
+            value = json.loads(self.raw(endpoint))
+            with self._cache_lock:
+                self._cache[endpoint] = value
+        except BaseException as error:
+            response.set_exception(error)
+            raise
+        else:
+            response.set_result(value)
+            return value
+        finally:
+            with self._cache_lock:
+                del self._pending[endpoint]
 
     def pages(self, endpoint, field):
         rows, page, total = [], 1, None

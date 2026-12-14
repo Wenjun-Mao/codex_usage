@@ -15,6 +15,16 @@ def assert_not_authorized(directory):
     assert not path.exists() or json.loads(path.read_text())["status"] != "validated-for-publication"
 
 
+def test_enabled_publication_rejects_a_runtime_pilot_even_with_passing_proofs(tmp_path, monkeypatch):
+    api = PublicationFixture(version="2.14.0")
+    api.run_data["display_title"] = "Runtime pilot Codex Usage VSIX ref=main probe=false request="
+    api._cache.clear()
+    api.install(monkeypatch, qualification)
+    with pytest.raises(ValueError, match="runtime pilot"):
+        api.validate(qualification, tmp_path)
+    assert_not_authorized(tmp_path)
+
+
 def test_enabled_publication_validation_and_package_check_accept_exact_synthetic_proof(tmp_path, monkeypatch):
     api = PublicationFixture()
     api.install(monkeypatch, qualification)

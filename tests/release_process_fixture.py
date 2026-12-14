@@ -70,7 +70,8 @@ class Transport:
             ref = args[args.index("--ref") + 1]
             identifier = 100 + len(self.runs)
             if workflow == policy.WORKFLOW:
-                title = f"Qualify Codex Usage VSIX ref={ref} probe=false request={fields['request_id']}"
+                purpose = "Runtime pilot" if fields.get("runtime_pilot") == "true" else "Qualify"
+                title = f"{purpose} Codex Usage VSIX ref={ref} probe=false request={fields['request_id']}"
             else:
                 title = (f"Promote qualified run={fields['qualification_run']} attempt={fields['qualification_attempt']} "
                     f"dry-run={fields['dry_run']} request={fields['request_id']}")

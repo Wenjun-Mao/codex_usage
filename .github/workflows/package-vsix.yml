@@ -1,5 +1,5 @@
 name: Platform VSIX
-run-name: "Qualify Codex Usage VSIX ref=${{ github.ref_name }} probe=${{ inputs.fail_case != '' }} request=${{ inputs.request_id }}"
+run-name: "${{ inputs.runtime_pilot && 'Runtime pilot' || 'Qualify' }} Codex Usage VSIX ref=${{ github.ref_name }} probe=${{ inputs.fail_case != '' }} request=${{ inputs.request_id }}"
 on:
   workflow_dispatch:
     inputs:
@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      runtime_pilot:
+        description: "Nonpublishing runtime pilot: use only the separate pilot pins"
+        type: boolean
+        required: false
+        default: false
       fail_case:
         description: "Explicit synthetic case-key failure, first attempt only; never a release candidate"
         required: false
@@ -47,6 +52,12 @@ jobs:
           uv run pytest -q -p verification.pytest_inventory tests/test_release_history.py tests/test_github_actions_workflow.py
           --qualification-scope metadata --qualification-inventory output/qualification/metadata/inventory.json
           --junitxml=output/qualification/metadata/tests.xml
+      - name: Check runtime configuration and same-inode recovery before fan-out
+        env:
+          CODEX_CLI_PATH: ${{ runner.temp }}/codex-usage-no-live-probe
+        run: >-
+          uv run --locked python -m pytest -q tests/test_sqlite_runtime_posix.py
+          tests/test_continuation_prefix.py::test_returning_checkpoint_inode_requires_an_exact_repair
       - name: Prepare metadata proof
         run: >-
           uv run python scripts/qualification.py payload --gate metadata
@@ -69,7 +80,7 @@ jobs:
       - name: Restore or build pinned official SQLite test runtime
         shell: bash
         env:
-          CODEX_USAGE_RUNTIME_ARTIFACT_PIN: ${{ vars.QUALIFICATION_RUNTIME_LINUX }}
+          CODEX_USAGE_RUNTIME_ARTIFACT_PIN: ${{ vars[inputs.runtime_pilot && 'QUALIFICATION_RUNTIME_PILOT_LINUX' || 'QUALIFICATION_RUNTIME_LINUX'] }}
           GH_TOKEN: ${{ github.token }}
         run: >-
           python -B scripts/qualification_runtime.py prepare --target linux-core
@@ -141,7 +152,7 @@ jobs:
         if: matrix.target == 'darwin-arm64'
         shell: bash
         env:
-          CODEX_USAGE_RUNTIME_ARTIFACT_PIN: ${{ vars.QUALIFICATION_RUNTIME_MACOS }}
+          CODEX_USAGE_RUNTIME_ARTIFACT_PIN: ${{ vars[inputs.runtime_pilot && 'QUALIFICATION_RUNTIME_PILOT_MACOS' || 'QUALIFICATION_RUNTIME_MACOS'] }}
           GH_TOKEN: ${{ github.token }}
         run: >-
           python -B scripts/qualification_runtime.py prepare --target macos-package
