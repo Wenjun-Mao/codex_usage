@@ -128,9 +128,11 @@ def test_main_restores_argv_and_records_original_failure(monkeypatch, tmp_path, 
     observation = load_tool("verification.hover_observation")
     original = observation.observe_input
 
-    def run(path, *, run_name):
+    def run(path, *, run_name, init_globals):
         assert path == str(probe.SCRIPTS / "check_breakdown_hover_ui.py")
         assert run_name == "__main__" and sys.argv == [path, "--output", str(tmp_path)]
+        with init_globals["diagnostic_document"](object(), object()) as scope:
+            assert scope is None
         if fails:
             raise AssertionError("original failure")
 
@@ -152,6 +154,27 @@ def test_main_restores_argv_and_records_original_failure(monkeypatch, tmp_path, 
     assert evidence["replay_passed"] is not fails
     if fails:
         assert evidence["failure"] == "AssertionError: original failure"
+
+
+def test_hosted_default_probe_is_diagnostic_before_browser_launch(monkeypatch, tmp_path):
+    import json
+    import sys
+    import playwright.sync_api
+
+    def launch():
+        raise RuntimeError("reached browser startup")
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_JOB", "diagnostic")
+    monkeypatch.setattr(sys, "argv", ["probe", "--renderer-clock", "--control", "none",
+        "--eval-lookup", "none", "--output", str(tmp_path)])
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", launch)
+    with pytest.raises(RuntimeError, match="reached browser startup"):
+        probe.main()
+    journal = json.loads((tmp_path / "verification.json").read_text())
+    assert journal["origin"]["GITHUB_JOB"] == "diagnostic"
+    assert journal["synthetic_only"] is False and journal["status"] == "failed"
+    assert "reached browser startup" in journal["failure"]["message"]
 
 
 @pytest.mark.parametrize("control", ("scalar", "object", "clock"))

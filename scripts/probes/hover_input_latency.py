@@ -1,6 +1,6 @@
 """Diagnostic-only markers around unchanged real input/style calls and guards."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -13,6 +13,11 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 CONTROLS = {"scalar": "() => 1", "object": "() => ({visible:true,hidden:false,active:false,focusVisible:false,hover:true})",
     "clock": "() => ({entry_ms: performance.now(), time_origin: performance.timeOrigin})", "page-scalar": "1"}
 DOCUMENT_STATE = "() => ({visibility: document.visibilityState, focused: document.hasFocus(), ready: document.readyState})"
+
+
+def plain_diagnostic_document(_page, _case):
+    # Keep the default probe on the diagnostic path without changing the document.
+    return nullcontext()
 
 
 @contextmanager
@@ -158,11 +163,9 @@ def main():
             hover_observation, rows, renderer_clock=args.renderer_clock, control=args.control,
             browsers=browsers, eval_lookup=eval_lookup):
             evidence["process_sampling_status"] = sample_status
-            if eval_lookup is None:
-                runpy.run_path(sys.argv[0], run_name="__main__")
-            else:
-                runpy.run_path(sys.argv[0], run_name="__main__",
-                    init_globals={"diagnostic_document": eval_lookup.document})
+            document = plain_diagnostic_document if eval_lookup is None else eval_lookup.document
+            runpy.run_path(sys.argv[0], run_name="__main__",
+                init_globals={"diagnostic_document": document})
         evidence["replay_passed"] = True
     except BaseException as error:
         primary_error = error
