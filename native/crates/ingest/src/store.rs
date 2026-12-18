@@ -41,6 +41,11 @@ impl Store<'_> {
         if let Some(p) = prior
             && (p.generation.is_some() || p.protected)
         {
+            // A bad or partial header must not erase the original inventory
+            // proof. Only a successful same-thread parse can replace it.
+            if p.retry_thread {
+                return Ok(false);
+            }
             if p.error == error
                 && !p.missing
                 && p.size == source.stamp.size

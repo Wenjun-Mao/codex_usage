@@ -1,4 +1,5 @@
 use crate::{
+    handoff::FailedInventory,
     inventory::{Guards, Physical, Stamp, sha},
     state::State,
 };
@@ -46,6 +47,7 @@ pub struct Saved {
     pub valid: bool,
     pub pending: bool,
     pub protected: bool,
+    pub retry_thread: bool,
     pub receipt: Option<Receipt>,
 }
 pub type Catalog = HashMap<String, Saved>;
@@ -111,14 +113,20 @@ pub fn load(db: &Connection) -> Result<Catalog> {
         let parsed = r.get::<_, bool>(19)?;
         let checkpoint = r.get::<_, bool>(20)?;
         let pending = r.get::<_, bool>(17)?;
-        let failed_before_parse = generation.is_none()
+        let inventory = if generation.is_none()
             && parsed
             && !checkpoint
             && !pending
             && proof.is_none()
             && marker.is_none()
-            && crate::handoff::failed_inventory(db, &key, &path, &error)?;
-        let protected = generation.is_none() && (parsed || checkpoint) && !failed_before_parse;
+        {
+            crate::handoff::failed_inventory(db, &key, &path, &error)?
+        } else {
+            None
+        };
+        let protected = generation.is_none()
+            && (parsed || checkpoint)
+            && !matches!(inventory, Some(FailedInventory::Placeholder));
         all.insert(
             key,
             Saved {
@@ -152,6 +160,7 @@ pub fn load(db: &Connection) -> Result<Catalog> {
                 valid,
                 pending,
                 protected,
+                retry_thread: matches!(inventory, Some(FailedInventory::BoundThread)),
                 receipt,
             },
         );
@@ -168,7 +177,8 @@ pub fn load(db: &Connection) -> Result<Catalog> {
             if let Some(k) = v.as_str()
                 && let Some(s) = all.get_mut(k)
             {
-                s.protected = true
+                s.protected = true;
+                s.retry_thread = false;
             }
         };
         if r.get::<_, String>(0)?.starts_with("retained-") {

@@ -215,15 +215,18 @@ pub fn groups(
                 && p.receipt.as_ref().filter(|m| m.offset==p.guards.offset)
                     .map_or(g.files.len() == 1 && p.guards.offset==p.size,
                         |m| !m.more && m.members == g.members);
-        } else if prior.is_some_and(|p| p.protected)
-            || db
-                .prepare_cached(
-                    "select 1 from ledger_sources s join ledger_generations g using(source_id)
+        } else if prior.is_some_and(|p| {
+            // No generation: prepare starts at byte zero and checks the
+            // decoded owner. Never transfer this retry to a different file.
+            p.protected && !(p.retry_thread && g.files.len() == 1 && p.path == s.name())
+        }) || db
+            .prepare_cached(
+                "select 1 from ledger_sources s join ledger_generations g using(source_id)
                      where source_key=? and g.status!='superseded' limit 1",
-                )?
-                .query_row([key], |_| Ok(()))
-                .optional()?
-                .is_some()
+            )?
+            .query_row([key], |_| Ok(()))
+            .optional()?
+            .is_some()
         {
             g.issue = Some(INVALID.into());
         }

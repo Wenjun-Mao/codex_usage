@@ -14,24 +14,38 @@ use std::path::Path;
 const REPLICAS: &str = "paginated-replica:";
 const LOCAL: &str = "native-replica-stamps:";
 
+pub enum FailedInventory {
+    Placeholder,
+    BoundThread,
+}
+
 /// The released writer sets parsed_at even if resolving a page failed
 /// before it got a parser owner. Such a row may compete for a fresh header
 /// read, never resume at an offset. Reject even superseded generations.
-pub fn failed_inventory(db: &Connection, key: &str, path: &str, error: &str) -> Result<bool> {
+pub fn failed_inventory(
+    db: &Connection,
+    key: &str,
+    path: &str,
+    error: &str,
+) -> Result<Option<FailedInventory>> {
     let unavailable = error == "PaginatedHistoryError: paginated_history_source_unavailable";
     if !unavailable && error != "PaginatedHistoryError: paginated_history_source_changed" {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(id) = Physical::parse(Path::new(path)) else {
-        return Ok(false);
+        return Ok(None);
     };
-    // Replica selection can establish the canonical page key before the
-    // resolver fails. Neither key form authorizes reuse of any prior state.
+    // A thread UUID, unlike the fallback path hash, is an identity claim.
+    // Keep the path bound while a complete parse proves the same owner.
     let canonical = id.logical != id.physical && key == format!("codex-usage:page:{}", id.physical);
     let fallback = key == crate::inventory::fallback_key(path);
-    if !canonical && !fallback {
-        return Ok(false);
-    }
+    let kind = if canonical || fallback {
+        FailedInventory::Placeholder
+    } else if unavailable && id.logical == id.physical && key == id.logical {
+        FailedInventory::BoundThread
+    } else {
+        return Ok(None);
+    };
     // After promoting a failed fallback to its actual key, 2.14 can leave
     // just the missing files row. It has no path ownership or parse offset.
     // Never infer this from the diagnostic alone or waive a fact check.
@@ -52,7 +66,8 @@ pub fn failed_inventory(db: &Connection, key: &str, path: &str, error: &str) -> 
          and not exists(select 1 from speed_cache_tools where file_key=?1)
          and not exists(select 1 from speed_cache_uncertain_tools where file_key=?1)",
         )?
-        .exists((key, retired_fallback))?)
+        .exists((key, retired_fallback))?
+        .then_some(kind))
 }
 
 // v2.14.0 session_replica_selection._signature uses Python json.dumps

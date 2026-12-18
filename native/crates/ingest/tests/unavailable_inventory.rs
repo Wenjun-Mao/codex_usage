@@ -133,6 +133,76 @@ fn unavailable_plain_owner_still_rejects_a_different_header() {
 }
 
 #[test]
+fn missing_thread_can_return_with_its_own_header_and_resume_once() {
+    for paginated in [false, true] {
+        let (f, _, _) = failed_pair(Some(THREAD), false);
+        f.capture();
+        let path = f.rollout(THREAD);
+        let first = if paginated {
+            header(None)
+        } else {
+            meta(THREAD)
+        };
+        append(&path, &[first, token(100, 1)]);
+        let stats = f.capture();
+        assert_eq!(stats["files_full_parsed"], 1, "{stats}");
+        assert_eq!(stats["files_appended"], 0);
+        assert_eq!(stats["file_errors"], 0);
+        assert_eq!(f.totals(), [100]);
+        assert_eq!(f.scalar::<i64>("select count(*) from files"), 1);
+        append(&path, &[token(119, 2)]);
+        assert_eq!(f.capture()["files_appended"], 1);
+        assert_eq!(f.totals(), [100, 19]);
+        assert_eq!(f.capture()["source_bytes_read"], 0);
+        assert_eq!(f.totals(), [100, 19]);
+    }
+}
+
+#[test]
+fn failed_thread_keeps_its_identity_through_bad_header_and_path_retries() {
+    let (f, _, _) = failed_pair(Some(THREAD), false);
+    let unrelated = f.file("unrelated.jsonl");
+    append(&unrelated, &[meta("unrelated"), token(27, 1)]);
+    let moved = f.file("elsewhere.jsonl");
+    append(&moved, &[meta(THREAD), token(900, 1)]);
+    assert_eq!(f.capture()["file_errors"], 1);
+    assert_eq!(f.totals(), [27]);
+    fs::remove_file(moved).unwrap();
+    let path = f.rollout(THREAD);
+    append(&path, &[meta(PAGE), token(900, 1)]);
+    for _ in 0..2 {
+        assert_eq!(f.capture()["file_errors"], 1);
+        assert_eq!(f.totals(), [27]);
+    }
+    fs::remove_file(&path).unwrap();
+    append(&path, &[meta(THREAD), token(100, 1)]);
+    assert_eq!(f.capture()["files_full_parsed"], 1);
+    assert_eq!(f.totals(), [27, 100]);
+}
+
+#[test]
+fn same_thread_lookup_is_not_an_exception_to_existing_ownership_evidence() {
+    for sql in [
+        "update files set session_id='unresolved' where file_key=?",
+        "insert into schema_meta values('native-language-v1:'||?,'{}')",
+        "insert into schema_meta values('history-invalidation-pending:'||?,'1')",
+        "insert into schema_meta values('native-upgrade:'||?,'marker')",
+        "insert into transition_candidates values(?,0,'2026-11-01',0,'owner','path','test')",
+        "update ledger_sources set is_stale=0 where source_key=?",
+        "update ledger_sources set stale_reason='different' where source_key=?",
+        "update files set error='PaginatedHistoryError: paginated_history_source_changed' where file_key=?",
+    ] {
+        let (f, _, _) = failed_pair(Some(THREAD), true);
+        assert_eq!(f.open().execute(sql, [THREAD]).unwrap(), 1);
+        for _ in 0..2 {
+            let stats = f.capture();
+            assert_eq!(stats["file_errors"], 1, "{sql}: {stats}");
+            assert!(f.totals().is_empty());
+        }
+    }
+}
+
+#[test]
 fn ambiguous_path_with_competing_evidence_still_aborts_atomically() {
     for defect in [
         "session",
