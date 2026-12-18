@@ -60,19 +60,19 @@ function client(child, port, token) {
   });
 }
 
-async function waitFor(child, attempt) {
+async function waitFor(child, name, attempt) {
   for (let i = 0; i < 400; ++i) {
-    assert(child.exitCode === null && child.signalCode === null, "server exited");
+    assert(child.exitCode === null && child.signalCode === null, name + " server exited");
     const result = await attempt();
     if (result) return result;
     await sleep(25);
   }
-  throw Error("server readiness timed out");
+  throw Error(name + " server readiness timed out");
 }
 
 async function rust(child, folder) {
   const descriptor = join(folder, "agent.json");
-  return waitFor(child, async () => {
+  return waitFor(child, "Native", async () => {
     if (!fs.existsSync(descriptor)) return;
     const d = JSON.parse(fs.readFileSync(descriptor));
     assert.equal(d.pid, child.pid);
@@ -89,7 +89,7 @@ async function rust(child, folder) {
 async function python(child) {
   let result = "";
   child.stdout.on("data", buf => { result += buf; });
-  return waitFor(child, () => {
+  return waitFor(child, "Reference", () => {
     if (!result.includes("\n")) return;
     const [port, token] = result.trim().split(" ");
     return client(child, Number(port), token);

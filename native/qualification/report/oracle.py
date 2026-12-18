@@ -4,9 +4,17 @@ import os
 import secrets
 import sys
 from pathlib import Path
+from time import monotonic
 
 
 def main():
+    started = monotonic()
+
+    def stage(name):
+        # Keep diagnostics off the private stdout handshake.
+        print(f"Reference server {name} at {monotonic() - started:.3f}s", file=sys.stderr, flush=True)
+
+    stage("checking snapshot")
     root = Path.cwd()
     profile = root / "reference"
     home = profile / "codex"
@@ -22,17 +30,21 @@ def main():
     ):
         raise RuntimeError("expected a private snapshot")
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
+    stage("importing")
     from codex_usage.agent_api import AgentHttpServer
     from codex_usage.agent_runtime import CodexUsageAgent
 
+    stage("initializing")
     reference = CodexUsageAgent()
     if reference.codex_home != home:
         raise RuntimeError("wrong oracle home")
     token = secrets.token_hex(32)
+    stage("binding loopback")
     server = AgentHttpServer(reference, token=token)
     server.start()
     try:
         print(server.port, token, flush=True)
+        stage("ready")
         sys.stdin.readline()
     finally:
         server.stop()

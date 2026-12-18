@@ -26,7 +26,10 @@ impl Profile {
             fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
             fs::set_permissions(&marker, fs::Permissions::from_mode(0o600))?;
         }
-        let db = root.join("home/.codex-usage/usage-ledger.sqlite3");
+        let db = root
+            .join("home")
+            .join(".codex-usage")
+            .join("usage-ledger.sqlite3");
         Ok(Self {
             _temp: temp,
             root,
@@ -193,17 +196,22 @@ fn snapshot_captures_wal_never_clobbers_and_verifies_offline() -> Result<()> {
     let tx = db.transaction()?;
     ledger::advance(&tx)?;
     tx.commit()?;
-    let dest = p.root.join("save/ledger.sqlite3");
+    let dest = p.root.join("save").join("ledger.sqlite3");
     let receipt = dest.with_file_name("snapshot.json");
     let result = success(&mut p.snapshot(&dest))?;
-    assert_eq!(result["receipt"], receipt.to_str().unwrap());
+    // The CLI returns an OS-canonical receipt. The embedded manifest must
+    // still use ordinary drive paths for the released Python verifier.
+    let issued = Path::new(result["receipt"].as_str().unwrap());
+    assert_eq!(issued.as_os_str(), receipt.canonicalize()?.as_os_str());
     let bytes = fs::read(&dest)?;
     refused(&mut p.snapshot(&dest))?;
     refused(&mut p.snapshot(&dest.with_file_name("other.sqlite3")))?;
     assert_eq!(bytes, fs::read(&dest)?);
     drop(db);
     fs::remove_file(&p.db)?;
-    let check = success(&mut p.verify(&receipt))?;
+    let check = success(&mut p.verify(issued))?;
+    assert_eq!(check["verified"]["source"], p.db.to_str().unwrap());
+    assert_eq!(check["verified"]["snapshot"], dest.to_str().unwrap());
     assert_eq!(check["verified"]["ledger_revision"], 18);
     assert_eq!(check["verified"]["usage_events"], 1);
     File::options().write(true).open(&dest)?.set_len(4096)?;

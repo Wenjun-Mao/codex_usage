@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 
 import pytest
 
@@ -26,6 +27,19 @@ class _StubAgent:
 class _StubReport:
     def to_dict(self) -> dict[str, object]:
         return {"html": "report"}
+
+
+def test_agent_api_starts_without_reverse_dns(monkeypatch):
+    def unexpected_reverse_lookup(address):
+        pytest.fail(f"Loopback server requested a reverse lookup of {address}")
+
+    monkeypatch.setattr(socket, "gethostbyaddr", unexpected_reverse_lookup)
+    server = AgentHttpServer(_StubAgent(), token="x" * 40)
+    server.start()
+    try:
+        assert _request(server.port, headers={"Authorization": f"Bearer {'x' * 40}"})[0] == 200
+    finally:
+        server.stop()
 
 
 def test_agent_api_requires_bearer_token_and_rejects_browser_origin() -> None:

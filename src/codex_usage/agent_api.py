@@ -5,6 +5,7 @@ import json
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,10 +13,18 @@ from codex_usage.agent_protocol import AGENT_API_VERSION, MAX_API_REQUEST_BYTES
 from codex_usage.companion_contract import CompanionError
 
 
+class _LoopbackHTTPServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer does a blocking reverse lookup merely to label the server.
+        # This listener only accepts a numeric IPv4 loopback address.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class AgentHttpServer:
     def __init__(self, agent: Any, *, token: str, port: int = 0) -> None:
         handler = _handler_type(agent, token)
-        self._server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        self._server = _LoopbackHTTPServer(("127.0.0.1", port), handler)
         self._server.daemon_threads = True
         self._thread = threading.Thread(
             target=self._server.serve_forever,
