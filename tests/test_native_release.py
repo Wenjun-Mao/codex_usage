@@ -39,6 +39,17 @@ def api():
     return FixtureAPI(version="3.0.0")
 
 
+def test_interleaved_native_output_cannot_pass_as_a_complete_test():
+    check = load_tool("release.native_tests")
+    name, = check.REQUIRED["upgrade"]
+    summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;"
+    raw = f'test {name} ... {{"codex_home":"private"}}\nok\n{summary}\n'
+    with pytest.raises(ValueError, match=f"darwin-arm64/upgrade.*passed 0/1.*{name}") as exc:
+        check.summarize(raw, "upgrade", "darwin-arm64")
+    assert "private" not in str(exc.value)
+    assert check.summarize(f"test {name} ... ok\n{summary}\n", "upgrade", "darwin-arm64")["passed"] == 1
+
+
 @pytest.mark.parametrize("attribute", ["commands", "reports", "exports", "failed", "cases"])
 def test_reference_checks_require_complete_package_bound_counts(api, attribute):
     check = load_tool("release.native_tests")

@@ -172,7 +172,7 @@ pub fn migrate(path: &Path) -> Result<Option<PathBuf>> {
     let parser = maintenance::try_lock_refresh(&path)?;
     upgrade(&path, source, || {
         if let Some(lock) = &_agent {
-            privacy::secure_lock(&parent.join("agent.lock"), lock)?;
+            lock.verify(&parent.join("agent.lock"))?;
         }
         parser.verify(&path)
     })

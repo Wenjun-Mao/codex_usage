@@ -17,6 +17,16 @@ use std::{
 };
 use usage_agent::{ApiError, Backend, Request};
 
+// Raw CLI writes bypass libtest's capture and can split a test result line.
+pub fn run_control(backend: impl Backend, args: Vec<OsString>) -> Result<i32> {
+    let mut reply = Vec::new();
+    let result = usage_agent::run_with_output(backend, args, &mut reply)?;
+    if !reply.is_empty() {
+        ensure!(serde_json::from_slice::<Value>(&reply)?.is_object());
+    }
+    Ok(result)
+}
+
 pub struct Recorder {
     root: PathBuf,
     pub calls: Mutex<Vec<Request>>,
@@ -157,7 +167,7 @@ impl Fixture {
     }
 
     pub fn run(&self, extra: &[&str]) -> Result<i32> {
-        usage_agent::run(Local(self.backend.clone()), self.args(extra))
+        run_control(Local(self.backend.clone()), self.args(extra))
     }
 
     pub fn launch(&self, extra: &[&str]) -> Running {

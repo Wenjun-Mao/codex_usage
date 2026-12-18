@@ -71,6 +71,16 @@ fn check_sessions(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn check_directory_chain(dir: &Path) -> Result<()> {
+    for path in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        ensure!(
+            metadata(path)?.is_some_and(|m| m.is_dir()),
+            "expected a real sandbox directory"
+        );
+    }
+    Ok(())
+}
+
 fn absolute(path: &Path) -> Result<PathBuf> {
     ensure!(
         path.is_absolute() && !path.components().any(|c| matches!(c, Component::ParentDir)),
@@ -80,6 +90,19 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     for alias in ["/var", "/tmp"] {
         if let Ok(relative) = path.strip_prefix(alias) {
             return Ok(Path::new("/private").join(&alias[1..]).join(relative));
+        }
+    }
+    #[cfg(windows)]
+    {
+        // TEMP can spell the account directory with an 8.3 alias while
+        // profile discovery uses the long name. Never resolve a user suffix.
+        let temp = std::env::temp_dir();
+        if temp.is_absolute()
+            && temp.parent().is_some()
+            && let Ok(relative) = path.strip_prefix(&temp)
+        {
+            check_directory_chain(&temp)?;
+            return Ok(usage_profile::canonical(&temp)?.join(relative));
         }
     }
     Ok(path.to_path_buf())
@@ -95,12 +118,7 @@ fn scratch(input: Option<&Path>) -> Result<PathBuf> {
             .any(|b| b.parent().is_some() && root != b && root.starts_with(b)),
         "expected a disposable sandbox in temporary storage"
     );
-    for path in root.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        ensure!(
-            metadata(path)?.is_some_and(|m| m.is_dir()),
-            "expected a real sandbox directory"
-        );
-    }
+    check_directory_chain(&root)?;
     let marker = root.join(".codex-usage-sandbox");
     let expected = b"codex-usage-test-v1\n";
     ensure!(

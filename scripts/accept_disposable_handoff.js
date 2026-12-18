@@ -90,7 +90,8 @@ async function main() {
   const executable = path.resolve("extensions", "vscode", "bin", target,
     process.platform === "darwin" ? "codex-usage-agent" : "codex-usage-agent.exe");
   assert.ok(fs.existsSync(executable), `missing packaged collector: ${executable}`);
-  const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "codex-usage-handoff-"));
+  const scratch = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "codex-usage-handoff-"));
+  const root = fs.realpathSync.native(scratch);
   process.env.CODEX_CLI_PATH = path.join(root, "absent-codex-cli");
   const home = path.join(root, "codex-home");
   const settingsFile = path.join(root, "settings.json");

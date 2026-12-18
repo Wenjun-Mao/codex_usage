@@ -40,11 +40,24 @@ def parse():
     return options
 
 
+def hosted_scratch(parent):
+    # TEMP may include an 8.3 account alias. Check the original path before
+    # resolving its spelling so a junction cannot disappear from inspection.
+    require(re.fullmatch("[a-zA-Z]:", parent.drive) and parent.is_absolute()
+            and ".." not in parent.parts, "expected local runner scratch")
+    for entry in [*reversed(parent.parents), parent]:
+        artifacts.ordinary(entry, directory=True)
+    resolved = parent.resolve(strict=True)
+    require(resolved.drive.lower() == parent.drive.lower() and parent.samefile(resolved),
+            "runner scratch changed")
+    return resolved
+
+
 def inputs(options):
     if options.hosted:
         source = os.environ["GITHUB_SHA"]
         require(re.fullmatch("[0-9a-f]{40}", source), "source commit")
-        parent = Path(os.environ["RUNNER_TEMP"])
+        parent = hosted_scratch(Path(os.environ["RUNNER_TEMP"]))
     else:
         source = None
         parent = options.scratch.absolute()

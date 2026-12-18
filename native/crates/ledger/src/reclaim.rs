@@ -166,7 +166,7 @@ impl CollectorLock {
     fn truncate(
         &self,
         db: Connection,
-        physical: &std::fs::File,
+        physical: &maintenance::FileLease,
         result: &mut CheckpointResult,
     ) -> Result<()> {
         let path = &self.path;

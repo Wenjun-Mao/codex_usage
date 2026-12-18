@@ -19,7 +19,7 @@ def qualify(target):
                          ("upgrade", ["-p", "usage-ledger", "--test", "released_rollout"])):
         cmd = ["cargo", "test", "--locked", "--release", "--manifest-path", str(MANIFEST),
                "--target", TRIPLES[target], "--target-dir", str(BUILD), *flags,
-               "--no-fail-fast", "--", "--test-threads=3", "--color=never"]
+               "--no-fail-fast", "--", "--test-threads=3", "--color=never", "--format=pretty"]
         if group == "upgrade":
             cmd.append("--include-ignored")
         # Only successful libtest output is retained. Compiler messages and

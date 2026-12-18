@@ -48,7 +48,7 @@ fn managed_startup_rechecks_selection_after_admission_with_or_without_editor() -
             if editor {
                 args.extend(["--expected-codex-home", f.home.to_str().unwrap()]);
             }
-            let error = usage_agent::run(
+            let error = common::run_control(
                 ChangeAfterRead(Local(f.backend.clone()), replacement.clone()),
                 f.args(&args),
             )
@@ -77,7 +77,7 @@ fn active_previous_owner_blocks_a_guarded_home_switch() -> Result<()> {
     saved["codex_home"] = serde_json::json!(previous);
     fs::write(&f.settings, saved.to_string())?;
     let setup = || {
-        usage_agent::run(
+        common::run_control(
             Production(
                 Local(f.backend.clone()),
                 f.descriptor.parent().unwrap().into(),
@@ -118,7 +118,7 @@ fn managed_settings_lock_blocks_startup_setup_and_retirement() -> Result<()> {
         vec!["--set-codex-home", home],
         vec!["--expected-codex-home", home, "--uninstall-service"],
     ] {
-        let error = usage_agent::run(
+        let error = common::run_control(
             Production(
                 Local(f.backend.clone()),
                 f.descriptor.parent().unwrap().into(),
@@ -175,7 +175,7 @@ fn backup_precedes_recovery_and_a_failed_restart_cannot_publish_or_capture() -> 
         [],
     )?;
     let run = |args: &[&str]| {
-        usage_agent::run(
+        common::run_control(
             Production(
                 Local(fixture.backend.clone()),
                 dir.to_owned(),
@@ -217,7 +217,7 @@ fn explicit_reset_retires_the_binding_but_preserves_the_original() -> Result<()>
     let path = dir.join("usage-ledger.sqlite3");
     drop(open_writer(&path)?);
     let run = |args: &[&str]| {
-        usage_agent::run(
+        common::run_control(
             Production(
                 Local(f.backend.clone()),
                 dir.to_owned(),

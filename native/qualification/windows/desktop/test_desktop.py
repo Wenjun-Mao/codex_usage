@@ -5,7 +5,7 @@ import copy
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import socket
 import sqlite3
 import struct
@@ -42,6 +42,23 @@ def receipt():
 
 
 class Admission(unittest.TestCase):
+    def test_hosted_short_name_checks_ancestors_before_expansion(self):
+        short = PureWindowsPath("C:/Users/RUNNER~1/Temp")
+        full = PureWindowsPath("C:/Users/runneradmin/Temp")
+        with (patch.object(artifacts, "ordinary") as inspect,
+              patch.object(PureWindowsPath, "resolve", return_value=full, create=True) as resolve,
+              patch.object(PureWindowsPath, "samefile", return_value=True, create=True) as same):
+            self.assertEqual(run.hosted_scratch(short), full)
+            self.assertEqual([c.args[0] for c in inspect.call_args_list], [*reversed(short.parents), short])
+            same.return_value = False
+            with self.assertRaisesRegex(ValueError, "changed"):
+                run.hosted_scratch(short)
+            resolve.reset_mock()
+            inspect.side_effect = [None, ValueError("reparse point")]
+            with self.assertRaisesRegex(ValueError, "reparse"):
+                run.hosted_scratch(short)
+            resolve.assert_not_called()
+
     def test_pins_and_exact_evidence(self):
         record = receipt()
         pins = {k: record[k] for k in ("source_sha", "package_sha256", "version", "agent_sha256")}

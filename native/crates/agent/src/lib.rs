@@ -37,6 +37,7 @@ mod service;
 mod settings;
 mod watcher;
 
+pub use cli::run_with_output;
 pub use error::ApiError;
 
 pub trait Backend: Send + Sync + 'static {
@@ -84,5 +85,5 @@ pub struct Request {
 
 /// Includes argv[0]. Never calls process::exit.
 pub fn run(backend: impl Backend, args: Vec<OsString>) -> Result<i32> {
-    cli::run(backend, args)
+    run_with_output(backend, args, std::io::stdout())
 }

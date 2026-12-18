@@ -62,12 +62,16 @@ fn launch_id(raw: &str) -> Result<String, &'static str> {
     }
 }
 
-fn output(value: Value) -> Result<i32> {
-    writeln!(io::stdout().lock(), "{value}")?;
-    Ok(0)
-}
-
-pub(crate) fn run(backend: impl Backend, argv: Vec<OsString>) -> Result<i32> {
+/// Route control replies independently of the host's own stdout protocol.
+pub fn run_with_output(
+    backend: impl Backend,
+    argv: Vec<OsString>,
+    mut writer: impl Write,
+) -> Result<i32> {
+    let mut output = |value: Value| -> Result<i32> {
+        writeln!(writer, "{value}")?;
+        Ok(0)
+    };
     let mut args = match Args::try_parse_from(argv) {
         Ok(args) => args,
         Err(error) => {

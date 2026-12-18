@@ -27,6 +27,27 @@ fn help_errors_and_explicit_home() {
 }
 
 #[test]
+fn temp_spelling_keeps_one_output_identity() {
+    let f = Fixture::new();
+    priced(&f);
+    let raw = f.dir.path().join("sidecar");
+    let canonical = usage_profile::canonical(f.dir.path())
+        .unwrap()
+        .join("sidecar");
+    let args = [
+        "summary",
+        "--csv",
+        raw.to_str().unwrap(),
+        "--timing-output",
+        canonical.to_str().unwrap(),
+    ];
+    assert_eq!(f.run(&args).0, 2);
+    assert!(!raw.exists());
+    f.ok(&args[..3]);
+    assert!(canonical.is_file());
+}
+
+#[test]
 fn marker_and_containment() {
     let f = Fixture::new();
     let other = Fixture::new();

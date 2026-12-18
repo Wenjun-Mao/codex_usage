@@ -96,8 +96,12 @@ def summarize(raw, group, target):
             for _, failed, _, measured, filtered in summaries), "Incomplete native test results")
     passed = re.findall(r"^test (.+?) \.\.\. ok$", raw, re.MULTILINE)
     ignored = re.findall(r"^test (.+?) \.\.\. ignored(?:, [^\n]*)?$", raw, re.MULTILINE)
-    require(len(passed) == sum(row[0] for row in summaries) and len(ignored) == sum(row[2] for row in summaries)
-            and REQUIRED[group] <= set(passed), "Missing native test cases")
+    expected_passed = sum(row[0] for row in summaries)
+    expected_ignored = sum(row[2] for row in summaries)
+    missing = sorted(REQUIRED[group] - set(passed))
+    require(len(passed) == expected_passed and len(ignored) == expected_ignored and not missing,
+            f"Missing native test cases ({target}/{group}): passed {len(passed)}/{expected_passed}, "
+            f"ignored {len(ignored)}/{expected_ignored}, missing required names: {missing}")
     floor = 345 if target == "win32-x64" else 363
     require(len(passed) >= (floor if group == "workspace" else len(REQUIRED[group])),
             "Native suite below qualified baseline")

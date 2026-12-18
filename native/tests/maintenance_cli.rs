@@ -17,7 +17,7 @@ struct Profile {
 impl Profile {
     fn new() -> Result<Self> {
         let temp = tempfile::tempdir()?;
-        let root = temp.path().canonicalize()?;
+        let root = usage_profile::canonical(temp.path())?;
         let marker = root.join(".codex-usage-sandbox");
         fs::write(&marker, b"codex-usage-test-v1\n")?;
         #[cfg(unix)]

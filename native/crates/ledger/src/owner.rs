@@ -4,7 +4,6 @@ use super::{RefreshLock, maintenance, privacy};
 use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
 use std::{
-    fs::File,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
@@ -14,7 +13,7 @@ pub struct CollectorLock {
     pub(crate) activity: super::admission::Activity,
     pub(crate) identity: OnceLock<String>,
     managed: OnceLock<Arc<super::rollout::Binding>>,
-    lock: File,
+    lock: maintenance::FileLease,
 }
 
 impl CollectorLock {
@@ -44,7 +43,7 @@ impl CollectorLock {
     }
 
     pub fn verify(&self) -> Result<()> {
-        privacy::secure_lock(&self.path.with_file_name("agent.lock"), &self.lock)
+        self.lock.verify(&self.path.with_file_name("agent.lock"))
     }
 
     pub fn generation(&self) -> u64 {
