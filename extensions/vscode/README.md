@@ -2,8 +2,9 @@
 
 Codex Usage Companion is a standalone VS Code dashboard for a durable local
 usage ledger and Task Storage. Each platform-specific VSIX
-includes the matching collector for macOS Apple Silicon or Windows x64; Python,
-uv, this repository, and the native app are not runtime requirements.
+includes the matching collector for macOS Apple Silicon or Windows x64.
+The collector runs natively in Rust. Python, uv, this repository, and the
+native app are not runtime requirements.
 
 On activation, the extension authenticates an existing collector for the chosen
 `CODEX_HOME` or starts one parent-bound collector of its own. The collector is
@@ -80,6 +81,27 @@ use after the October 6 announcement. Their tokens stay visible, but estimated
 Standard credits are zero and they do not add uncertainty to allowance valuation.
 They remain API-excluded because OpenAI has not published a USD API rate for this
 model. Earlier unknown prices and ordinary model-based code reviews are unchanged.
+
+## Upgrading From 2.x
+
+Close older VS Code windows first. If you have a registered background
+collector, use **Codex Usage: Retire Legacy Background Service** for its
+explicit handoff. A healthy existing writer can remain in charge until
+that handoff. Do not run two versions against the same ledger.
+
+The first managed 3.x collector makes and verifies a recovery snapshot
+of an existing ledger before changing it. Allow space for a full copy
+plus SQLite working space. Large upgrades can take several minutes.
+Keep the `usage-ledger.sqlite3.schema-*-backup-*` directory and the
+`usage-ledger.sqlite3.native-v3.json` receipt beside the ledger under
+`CODEX_HOME/.codex-usage`. These contain private data. Subsequent starts
+verify the handoff, not a new backup of the upgraded ledger.
+
+Older collectors cannot resume writing after the handoff. If the upgrade
+stops, retain the entire directory, check free space and the **Codex Usage**
+output, and retry with 3.x. Do not reset local data, delete the receipt,
+or overwrite later captures with the old snapshot. For recovery, stop all
+writers and work on a separate copy of the verified pre-upgrade snapshot.
 
 ## Commands
 

@@ -1,4 +1,4 @@
-import * as fs from "fs/promises";
+import { canonicalHome, readCollectorFile, resolveHomePath } from "./collectorPaths";
 import * as http from "http";
 import * as os from "os";
 import * as path from "path";
@@ -26,15 +26,15 @@ interface AgentSettingsFile {
 }
 
 export class AgentUnavailableError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly uncertainOwner = false) {
     super(message);
     this.name = "AgentUnavailableError";
   }
 }
 
 export class AgentIncompatibleError extends Error {
-  constructor() {
-    super("The running collector lacks compatible accounting support. Update or stop it from its owning client, then reopen the dashboard.");
+  constructor(reason = "The running collector lacks compatible accounting support.") {
+    super(`${reason} Update or close the owning app, including other VS Code windows, then reopen the dashboard. Do not reset the ledger.`);
     this.name = "AgentIncompatibleError";
   }
 }
@@ -60,22 +60,34 @@ export class AgentClient {
   }
 
   static async discoverAt(codexHome: string): Promise<AgentClient> {
-    const descriptorPath = path.join(codexHome, ".codex-usage", "agent.json");
-    const descriptor = await readDescriptor(descriptorPath, codexHome);
+    const home = resolveHomePath(codexHome);
+    const descriptorPath = path.join(home, ".codex-usage", "agent.json");
+    const descriptor = await readDescriptor(descriptorPath, home);
     const client = new AgentClient(descriptor, descriptorPath);
-    await client.verifyHealth();
+    try {
+      await client.verifyHealth();
+    } catch (error) {
+      // A stale descriptor can be replaced by a lock-holding collector. It
+      // cannot authorize changes to a service or to a foreign client's home.
+      if (error instanceof AgentUnavailableError) {
+        throw new AgentUnavailableError(`${error.message} Reopen the dashboard to verify the collector before changing settings.`, true);
+      }
+      throw error;
+    }
     return client;
   }
 
-  get<T>(requestPath: string): Promise<T> {
+  get<T>(requestPath: string, options?: { retry: false; timeoutMs: number }): Promise<T> {
+    // A handoff must not silently follow a different descriptor mid-check.
+    if (options) return this.request<T>("GET", requestPath, undefined, options.timeoutMs);
     return this.requestReadWithRetry<T>(requestPath);
   }
 
-  post<T>(requestPath: string, body: Record<string, unknown> = {}): Promise<T> {
+  post<T>(requestPath: string, body: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     if (this.replacementIdentity !== undefined) {
       return Promise.reject(new AgentUnavailableError("Collector identity changed before the write."));
     }
-    return this.request<T>("POST", requestPath, body);
+    return this.request<T>("POST", requestPath, body, timeoutMs);
   }
 
   get processId(): number {
@@ -98,7 +110,11 @@ export class AgentClient {
 
   isSameAgent(other: AgentClient): boolean {
     return this.descriptor.pid === other.descriptor.pid
+      && this.descriptor.port === other.descriptor.port
       && this.descriptor.token === other.descriptor.token
+      && this.descriptor.process_owner === other.descriptor.process_owner
+      && this.descriptor.parent_pid === other.descriptor.parent_pid
+      && this.descriptor.launch_id === other.descriptor.launch_id
       && samePath(this.descriptor.codex_home, other.descriptor.codex_home);
   }
 
@@ -124,9 +140,10 @@ export class AgentClient {
   }
 
   private async refreshDescriptor(): Promise<void> {
+    this.replacementIdentity = "unverified";
+    this.healthStatus = undefined;
     const descriptor = await readDescriptor(this.descriptorPath, this.descriptor.codex_home);
     this.replacementIdentity = dashboardIdentity(descriptor);
-    this.healthStatus = undefined;
     const replacement = new AgentClient(descriptor, this.descriptorPath);
     await replacement.verifyHealth();
     this.descriptor = descriptor;
@@ -135,7 +152,18 @@ export class AgentClient {
   }
 
   private async verifyHealth(): Promise<void> {
-    const health = await this.request<unknown>("GET", "/v1/health", undefined, 2_000);
+    let health: unknown;
+    try {
+      health = await this.request<unknown>("GET", "/v1/health", undefined, 2_000);
+    } catch (error) {
+      if (error instanceof AgentRequestError && error.status === 503 && error.message === "collector stopping") {
+        throw new AgentUnavailableError("The previous collector is stopping.");
+      }
+      if (error instanceof AgentRequestError && (error.status === 401 || error.status === 403)) {
+        throw new Error("Collector authentication failed. Close or update the owning app and reopen the dashboard.");
+      }
+      throw error;
+    }
     if (!isRecord(health) || health.ok !== true) {
       throw new AgentUnavailableError("Collector API is unavailable.");
     }
@@ -146,9 +174,15 @@ export class AgentClient {
       // another writer or change settings when an older collector is healthy.
       throw new AgentIncompatibleError();
     }
-    if (isRecord(health.status) && isRecord(health.status.coverage)
-        && Number.isSafeInteger(health.status.ledger_revision)) {
-      this.healthStatus = health.status as unknown as AgentStatus;
+    if (isRecord(health.status)) {
+      const { codex_home, agent_pid, coverage, ledger_revision } = health.status;
+      if ((codex_home !== undefined && (typeof codex_home !== "string" || !samePath(codex_home, this.descriptor.codex_home)))
+          || (agent_pid !== undefined && agent_pid !== this.processId)) {
+        throw new Error("Collector health does not match its descriptor. Check the owning client and CODEX_HOME.");
+      }
+      if (isRecord(coverage) && Number.isSafeInteger(ledger_revision)) {
+        this.healthStatus = health.status as unknown as AgentStatus;
+      }
     }
   }
 
@@ -174,6 +208,7 @@ export class AgentClient {
         // Active operations must not inherit the global agent's idle timeout.
         timeout: timeoutMs ?? 0,
       }, (response) => {
+        response.on("error", () => reject(new AgentUnavailableError("Collector response was interrupted.")));
         const declaredLength = Number(response.headers["content-length"] ?? 0);
         if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
           request.destroy(new Error("Collector response exceeded the companion limit."));
@@ -204,7 +239,17 @@ export class AgentClient {
           }
         });
       });
-      request.on("timeout", () => request.destroy(new Error("Collector health check timed out.")));
+      // A socket idle timeout alone doesn't bound a partial or trickling response.
+      if (timeoutMs !== undefined) {
+        const expire = () => {
+          const operation = requestPath === "/v1/health" ? "health check" : "request";
+          reject(new AgentUnavailableError(`Collector ${operation} timed out.`));
+          request.destroy();
+        };
+        const deadline = setTimeout(expire, timeoutMs);
+        request.once("close", () => clearTimeout(deadline));
+        request.once("timeout", expire);
+      }
       request.on("error", (error) => reject(new AgentUnavailableError(error.message)));
       if (encoded) request.write(encoded);
       request.end();
@@ -220,20 +265,20 @@ function dashboardIdentity(descriptor: AgentDescriptor): string {
 export async function resolveCodexHome(environment: NodeJS.ProcessEnv = process.env): Promise<string> {
   const settings = settingsFilePath(environment);
   try {
-    const payload = JSON.parse(await fs.readFile(settings, "utf8")) as AgentSettingsFile;
+    const payload = JSON.parse(await readCollectorFile(settings)) as AgentSettingsFile;
     if (typeof payload.codex_home === "string" && payload.codex_home.trim()) {
-      return path.resolve(expandHome(payload.codex_home.trim()));
+      return canonicalHome(payload.codex_home.trim(), environment);
     }
   } catch (error) {
     if (!isMissingFile(error)) throw error;
   }
   const configured = environment.CODEX_HOME?.trim();
-  return path.resolve(expandHome(configured || path.join(os.homedir(), ".codex")));
+  return canonicalHome(configured || "~/.codex", environment);
 }
 
 export function settingsFilePath(environment: NodeJS.ProcessEnv = process.env): string {
   const override = environment.CODEX_USAGE_DATA_DIR?.trim();
-  if (override) return path.join(expandHome(override), "settings.json");
+  if (override) return path.join(resolveHomePath(override, environment), "settings.json");
   if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Application Support", "Codex Usage", "settings.json");
   if (process.platform === "win32") return path.join(environment.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Codex Usage", "settings.json");
   return path.join(environment.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "codex-usage", "settings.json");
@@ -244,19 +289,25 @@ export function samePath(
   right: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  const normalizedLeft = path.resolve(left);
-  const normalizedRight = path.resolve(right);
-  return platform === "win32"
-    ? normalizedLeft.toLocaleLowerCase() === normalizedRight.toLocaleLowerCase()
-    : normalizedLeft === normalizedRight;
+  const normalize = (value: string) => {
+    const resolved = resolveHomePath(value, process.env, platform);
+    if (platform === "win32") return resolved.toLowerCase();
+    // The managed collector publishes the canonical spelling of these system aliases.
+    if (platform === "darwin") return resolved.replace(/^\/(tmp|var)(?=\/|$)/u, "/private/$1");
+    return resolved;
+  };
+  return normalize(left) === normalize(right);
 }
 
 function parseDescriptor(value: unknown): AgentDescriptor {
   if (!isRecord(value) || typeof value.pid !== "number" || !Number.isInteger(value.pid) || value.pid < 1 || typeof value.api_version !== "number" || !Number.isInteger(value.api_version) || value.api_version < 1 || typeof value.port !== "number" || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535 || typeof value.token !== "string" || value.token.length < 32 || typeof value.codex_home !== "string") {
     throw new Error("descriptor has invalid connection details");
   }
-  if (value.api_version !== API_VERSION) throw new AgentIncompatibleError();
-  const processOwner = value.process_owner;
+  if (value.api_version !== API_VERSION) {
+    throw new AgentIncompatibleError("The collector descriptor uses an unsupported API version.");
+  }
+  // The Python descriptor's explicit default has no ownership privileges.
+  const processOwner = value.process_owner === "unknown" ? undefined : value.process_owner;
   const parentPid = value.parent_pid === null ? undefined : value.parent_pid;
   const launchId = value.launch_id;
   if (processOwner !== undefined && processOwner !== "background" && processOwner !== "transient") {
@@ -290,20 +341,17 @@ function parseDescriptor(value: unknown): AgentDescriptor {
 async function readDescriptor(descriptorPath: string, codexHome: string): Promise<AgentDescriptor> {
   let descriptor: AgentDescriptor;
   try {
-    descriptor = parseDescriptor(JSON.parse(await fs.readFile(descriptorPath, "utf8")));
+    descriptor = parseDescriptor(JSON.parse(await readCollectorFile(descriptorPath)));
   } catch (error) {
     if (error instanceof AgentIncompatibleError) throw error;
-    throw new AgentUnavailableError(`Collector descriptor unavailable: ${errorMessage(error)}`);
+    if (isMissingFile(error)) throw new AgentUnavailableError("Collector descriptor unavailable.");
+    throw new AgentUnavailableError("Cannot verify the collector descriptor. Check CODEX_HOME and reopen the dashboard.", true);
   }
-  if (!samePath(descriptor.codex_home, codexHome)) {
-    throw new AgentUnavailableError("Collector descriptor belongs to a different Codex home.");
+  if (!samePath(descriptor.codex_home, codexHome)
+      && !samePath(descriptor.codex_home, await canonicalHome(codexHome))) {
+    throw new AgentUnavailableError("Collector descriptor belongs to a different Codex home.", true);
   }
   return descriptor;
-}
-
-function expandHome(value: string): string {
-  if (value === "~") return os.homedir();
-  return value.startsWith(`~${path.sep}`) ? path.join(os.homedir(), value.slice(2)) : value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

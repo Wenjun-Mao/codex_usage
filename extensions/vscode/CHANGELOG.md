@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 3.0.0 - 2026-12-18
+
+- Replace the bundled Python collector with a native Rust executable on
+  macOS Apple Silicon and Windows x64. Capture, ledger queries, reports,
+  and CSV export run locally without a Python runtime.
+- Keep the existing VS Code dashboard and saved usage history. Verify a
+  backup before upgrading an existing ledger and prevent an older writer
+  from silently changing the upgraded ledger.
+
 ## 2.14.0 - 2026-12-12
 
 - Speed up Capture Usage and allowance history by avoiding duplicate reports

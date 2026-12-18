@@ -90,6 +90,17 @@ def test_layout_failure_aborts_before_timing_and_receipt(checkout, monkeypatch):
     assert not (directory / "preflight.json").exists()
 
 
+def test_release_inputs_include_native_code_and_every_bound_tool(monkeypatch):
+    required = ["native/Cargo.toml", "native/src/main.rs", "native/build.rs", ".cargo/config.toml",
+                "native/crates/agent/tests/new test.rs", "native/qualification/report/new.mjs",
+                "native/qualification/windows/desktop/new.py", "native/qualification/windows/workload.py",
+                "native/packaging/executable.cjs", "native/editor/webview.cjs"]
+    research = ["native/qualification/journeys/offline.py", "native/web-adapter/local.cjs",
+                "native/packaging/local-only.cjs", "native/editor/private.py"]
+    monkeypatch.setattr(candidate, "git", lambda *a, **k: "\0".join(required + research))
+    assert candidate.pending_inputs(candidate.ROOT) == required
+
+
 def test_actual_tracked_input_bytes_and_deletions_affect_identity(tmp_path, monkeypatch):
     monkeypatch.setattr(candidate, "git", lambda *a, **k: "new.py\0old.py\0" if "-z" in a else "")
     (tmp_path / "new.py").write_text("new")

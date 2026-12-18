@@ -79,7 +79,11 @@ def _running(command, settings, home, root, environment):
             raise RuntimeError(f'Collector exited unsuccessfully during WAL acceptance: {process.returncode}')
 
 
-def run_acceptance(executable):
+def run_acceptance(executable, *, native=False):
+    if native:
+        from collector_smoke_native import native_environment as build_environment, running
+    else:
+        build_environment, running = smoke_environment, _running
     command = [str(executable)] if isinstance(executable, (str, Path)) else list(executable)
     with tempfile.TemporaryDirectory(prefix='collector-wal-') as raw:
         root = Path(raw).resolve()
@@ -91,10 +95,10 @@ def run_acceptance(executable):
             'capture_interval_minutes': None, 'background_capture': False,
             'daily_update_checks': False, 'onboarding_complete': True,
             'timezone': 'UTC', 'theme': 'night', 'auto_project_transitions': False}))
-        environment = smoke_environment(root, home)
+        environment = build_environment(root, home)
         runtime = json.loads(subprocess.check_output([*command, '--sqlite-runtime'],
             env=environment, cwd=root, text=True, timeout=30))
-        with _running(command, settings, home, root, environment):
+        with running(command, settings, home, root, environment):
             pass
         path = ledger_database_path(home)
         with open_ledger(path) as db:
@@ -110,11 +114,11 @@ def run_acceptance(executable):
             blocker.execute('select count(*) from synthetic_wal_smoke').fetchone()
             keeper.execute('insert into synthetic_wal_smoke values (zeroblob(1048576))')
             keeper.commit()
-            with _running(command, settings, home, root, environment) as (client, descriptor):
+            with running(command, settings, home, root, environment) as (client, descriptor):
                 first = _wait(client, descriptor, lambda s: _last(s).get('outcome') == 'partial')
                 assert first['storage_maintenance']['reclaim_pending']
             # The previous process exits while reclaim remains reader-blocked.
-            with _running(command, settings, home, root, environment) as (client, descriptor):
+            with running(command, settings, home, root, environment) as (client, descriptor):
                 restarted = _wait(client, descriptor, lambda s: _last(s).get('outcome') == 'partial')
                 assert _last(restarted)['log_frames'] > _last(restarted)['checkpointed_frames']
                 keeper.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
@@ -133,7 +137,8 @@ def run_acceptance(executable):
                     assert db.execute('select length(value) from synthetic_wal_smoke').fetchone()[0] == 1048576
                     assert db.execute('pragma integrity_check').fetchone()[0] == 'ok'
             assert hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
-            return {'contract': 'collector-wal-http-v1', 'runtime': runtime, **verify_synthetic_probe(root),
+            probe = verify_synthetic_probe(root, expected_runs=3 if native else None)
+            return {'contract': 'collector-wal-http-v1', 'runtime': runtime, **probe,
                 'blocked': _last(first), 'restarted': _last(restarted),
                 'completed': _last(completed), 'records_equal': True,
                 'source_unchanged': True, 'integrity': 'ok'}

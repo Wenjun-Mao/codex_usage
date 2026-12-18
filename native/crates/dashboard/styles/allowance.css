@@ -1,0 +1,51 @@
+.allowance-reset-periods {width:100%;min-width:850px;font-variant-numeric:tabular-nums}
+.allowance-reset-periods th,.allowance-reset-periods td {padding:10px 12px;text-align:right;vertical-align:top}
+.allowance-reset-periods th:first-child {text-align:left;min-width:300px}
+.allowance-reset-periods td {white-space:nowrap}
+.allowance-reset-periods small {display:block;color:var(--muted);font-weight:400;margin-top:4px}
+.allowance-reset-periods thead th {font-size:.8rem}
+.allowance-reset-periods tbody strong {font-weight:600}
+.allowance-reset-scroll {margin-top:10px}
+
+.plan-allowance { margin: 18px 0; padding: 20px; border: 1px solid var(--border, var(--line)); border-radius: 12px; overflow-wrap: anywhere; }
+.allowance-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.allowance-heading h2 { margin: 0; }
+.allowance-credit-balance { min-width: 0; font-size: .9rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.allowance-buckets { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(320px,100%),1fr)); gap: 10px 18px; }
+.allowance-bucket { min-width: 0; }
+.allowance-pace { margin: 4px 0; font-size: .9rem; overflow-wrap: anywhere; }
+.allowance-observation { margin: 4px 0 0; min-width: 0; overflow-wrap: anywhere; }
+.allowance-observation time { font-variant-numeric: tabular-nums; }
+.allowance-bucket-summary { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 14px; row-gap: 3px; }
+.allowance-bucket-summary > * { min-width: 0; margin: 0; }
+.allowance-bucket-usage { font-weight: 600; }
+.allowance-bucket-reset { overflow-wrap: anywhere; }
+.allowance-economics { border-top: 1px solid var(--border, var(--line)); border-bottom: 1px solid var(--border, var(--line)); padding: 14px 0; }
+.allowance-economic { min-width: 0; }
+.allowance-economic h3 { margin-top: 0; }
+.allowance-economic p { margin: 6px 0; }
+.allowance-economic .allowance-value { font-size: 2.5rem; }
+.allowance-bucket meter { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 14px; margin-top: 5px; padding: 0; color: var(--accent, var(--astra, #087ea4)); background: var(--surface-soft, var(--soft, #edf1f4)); border: 1px solid var(--border, var(--line, #d5dce1)); border-radius: 999px; overflow: hidden; }
+.allowance-bucket meter::-webkit-meter-bar { background: var(--surface-soft, var(--soft, #edf1f4)); border: 0; border-radius: inherit; }
+.allowance-bucket meter::-webkit-meter-optimum-value,
+.allowance-bucket meter::-webkit-meter-suboptimum-value,
+.allowance-bucket meter::-webkit-meter-even-less-good-value { background: var(--accent, var(--astra, #087ea4)); border-radius: inherit; }
+.allowance-bucket meter::-moz-meter-bar { background: var(--accent, var(--astra, #087ea4)); border-radius: inherit; }
+.allowance-history { list-style: none; margin: 8px 0 0; padding: 0; }
+.allowance-history-item { min-width: 0; padding: 9px 0; border-top: 1px solid var(--border, var(--line)); }
+.allowance-history-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.allowance-history-series { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.allowance-history-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.allowance-history-meta { margin: 4px 0 0; color: var(--muted, #64717b); overflow-wrap: anywhere; }
+.allowance-history-count { margin: 6px 0 0; }
+.allowance-history-nav { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; }
+.allowance-value { font-size: 1.35rem; font-weight: 700; }
+.allowance-window { margin: 12px 0; padding: 10px; border: 1px solid var(--border, var(--line)); }
+.allowance-provisional { border-style: dashed; }
+.plan-allowance summary { cursor: pointer; }
+.plan-allowance summary:focus-visible { outline: 2px solid var(--accent, var(--astra, #087ea4)); outline-offset: 2px; border-radius: 2px; }
+.plan-allowance .table-scroll { overflow-x: auto; }
+.allowance-observations { min-width: 760px; }
+.allowance-credit-observations { min-width: 530px; }
+.allowance-observations th, .allowance-observations td:first-child, .allowance-observations td:nth-child(2), .allowance-observations td:last-child { white-space: nowrap; }
+.plan-allowance .table-scroll:focus-visible { outline: 2px solid var(--accent, var(--astra, #087ea4)); outline-offset: 2px; }

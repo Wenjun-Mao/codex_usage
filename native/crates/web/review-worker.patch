@@ -1,0 +1,22 @@
+--- a/review.cjs
++++ b/review.cjs
+@@ -39,12 +39,14 @@
+   return new Promise((resolve, reject) => {
+     // JSON escapes enlarge full-history HTML before HTTP compression.
+     const maxBuffer = options.path?.startsWith('/v1/report?') ? 80 * 1024 * 1024 : 24 * 1024 * 1024;
+-    const child = execFile(config.python, [path.join(root, 'review_worker.py'), state, config.ledger], {
++    const runtime = process.env.CODEX_USAGE_NATIVE_REVIEW_WORKER;
++    const sandbox = process.env.CODEX_USAGE_NATIVE_SANDBOX;
++    if (!path.isAbsolute(runtime || '') || !path.isAbsolute(sandbox || '')) {
++      throw new Error('Missing private native review worker or sandbox');
++    }
++    const child = execFile(runtime, [state, config.ledger], {
+       cwd: root, maxBuffer, timeout: 120000, killSignal: 'SIGKILL',
+-      env: { PATH: '/usr/bin:/bin', HOME: state, CODEX_HOME: path.join(state, generation),
+-        CODEX_USAGE_DATA_DIR: state, CODEX_CLI_PATH: path.join(state, 'no-live-cli'),
+-        PYTHONPATH: path.join(bundle, 'src'), PYTHONDONTWRITEBYTECODE: '1', CODEX_USAGE_QUOTA_PREFIX: '0',
+-        PYTHONNOUSERSITE: '1', TMPDIR: state },
++      env: { HOME: state, TMPDIR: state, CODEX_USAGE_NATIVE_SANDBOX: sandbox },
+     }, (error, stdout) => {
+       activeWorkers.delete(child);
+       if (error) return reject(new Error(operation + ' worker failed: ' + (error.signal || error.code)));

@@ -12,6 +12,16 @@ FALLBACK_STAGES = {"runner-inputs", "producer-or-download",
     "archive-inputs-or-inventory", "restored-runtime-check"}
 
 
+def native_packages(version):
+    # Older receipts and timelines remain inspectable. Trust the version bound
+    # to the checked-out source, never a flag chosen by a payload.
+    return int(version.split(".", 1)[0]) >= 3
+
+
+def runtime_targets(version):
+    return {"core": "linux-core"} if native_packages(version) else RUNTIME_TARGETS
+
+
 def clean_reason(reason):
     if not isinstance(reason, str):
         return False
@@ -50,6 +60,10 @@ def validate_evidence(gate, evidence, origin, files):
 
 
 def bind_evidence(metadata, files, gate, origin):
+    if gate.startswith("package-") and native_packages(metadata["source"]["version"]):
+        require(RUNTIME_EVIDENCE not in files and "collector-parallel.json" not in files,
+                "Python package evidence in a native release")
+        return
     if gate in RUNTIME_TARGETS:
         require(RUNTIME_EVIDENCE in files, "Missing runtime preparation proof")
         metadata["runtime_preparation"] = validate_evidence(
@@ -58,8 +72,9 @@ def bind_evidence(metadata, files, gate, origin):
 
 def runtime_pair(proofs):
     """Combine independently verified receipts; a clean fallback needs no pin."""
+    version = proofs["core"]["receipt"]["source"]["version"]
     pair = {target: proofs[gate]["receipt"]["manifest"]["runtime_preparation"]
-        for gate, target in RUNTIME_TARGETS.items()}
+        for gate, target in runtime_targets(version).items()}
     restored = [entry for entry in pair.values() if entry["mode"] == "restored"]
     if len(restored) == 2:
         linux, mac = restored

@@ -50,7 +50,7 @@ def test_workflow_requires_a_matching_tag_for_marketplace_publication() -> None:
 
 def test_release_workflow_has_no_native_app_jobs_or_toolchain() -> None:
     workflow = read_workflow() + PROMOTION.read_text()
-    for forbidden in ("macos-native:", "windows-native:", "apps/desktop", "cargo ",
+    for forbidden in ("macos-native:", "windows-native:", "apps/desktop", "cargo tauri",
                       "tauri", "--bundles dmg", "--bundles nsis", "prepare-native-release"):
         assert forbidden not in workflow
 
@@ -76,6 +76,12 @@ def test_platform_vsix_packages_are_built_and_published_independently() -> None:
     assert "npm run test:qualification" in package and "extension-tests.xml" in package
     assert "verify-vsix-archive.py" in package
     assert "accept_disposable_handoff.js" in package
+    assert package.index("verify-vsix-archive.py") < package.index("report/audit.mjs --packaged")
+    assert package.index("report/audit.mjs --packaged") < package.index("Prepare platform proof")
+    assert "if: matrix.target == 'win32-x64'" in package
+    assert package.index("accept_disposable_handoff.js") < package.index("desktop/run.py --hosted")
+    assert package.index("windows-desktop.json") < package.index("Prepare platform proof")
+    assert "--vsix output/releases/codex-usage-companion-win32-x64.vsix" in package
     assert "codex-usage-companion-$TARGET.vsix" in package
     assert "max-parallel: 3" in visual and "fail-fast: false" in visual
     assert "suite: [screenshots-allowance, speed, breakdown, overlay, hover]" in visual
@@ -100,6 +106,7 @@ def test_release_metadata_is_consistently_versioned() -> None:
         package for package in uv_lock["package"] if package["name"] == "codex-usage"
     )
     versions = {
+        tomllib.loads((ROOT / "native/Cargo.toml").read_text())["workspace"]["package"]["version"],
         pyproject["project"]["version"],
         __version__,
         codex_usage_lock["version"],
@@ -174,9 +181,11 @@ def test_runtime_reuse_requires_a_separate_clean_producer_and_explicit_pin() -> 
     assert "persist-credentials: false" in producer and "overwrite:" not in producer
     assert "qualification_runtime.py produce" in producer and "artifact-digest" in producer
     assert "QUALIFICATION_RUNTIME_LINUX" in core and "uv sync --locked" in core
-    assert "if: matrix.target == 'darwin-arm64'" in package
-    assert "QUALIFICATION_RUNTIME_MACOS" in package
-    assert core.count("runtime-preparation.json") == package.count("runtime-preparation.json") == 1
+    assert core.count("runtime-preparation.json") == 1
+    assert "runtime-preparation.json" not in package and "QUALIFICATION_RUNTIME_MACOS" not in package
+    assert package.index("rustup toolchain install") < package.index("scripts/qualify_rust.py")
+    assert package.index("scripts/qualify_rust.py") < package.index('npm run "$PACKAGE_SCRIPT"')
+    assert package.count("RUSTUP_TOOLCHAIN: '1.98.0'") == 2
     assert "actions/cache" not in producer + text and "uses: actions/download-artifact" not in text
     assert "VSCE_PAT" not in producer
 
@@ -186,10 +195,10 @@ def test_pilot_reads_only_independent_pins_and_cannot_fall_through_to_defaults()
     assert "inputs.runtime_pilot && 'Runtime pilot' || 'Qualify'" in workflow
     pilot = workflow.split("      runtime_pilot:", 1)[1].split("      fail_case:", 1)[0]
     assert "type: boolean" in pilot and "default: false" in pilot
-    for job, name in (("core", "LINUX"), ("package", "MACOS")):
-        text = extract_workflow_job(workflow, job)
-        assert f"vars[inputs.runtime_pilot && 'QUALIFICATION_RUNTIME_PILOT_{name}' || 'QUALIFICATION_RUNTIME_{name}']" in text
-        assert text.count("CODEX_USAGE_RUNTIME_ARTIFACT_PIN:") == 1
+    text = extract_workflow_job(workflow, "core")
+    assert "vars[inputs.runtime_pilot && 'QUALIFICATION_RUNTIME_PILOT_LINUX' || 'QUALIFICATION_RUNTIME_LINUX']" in text
+    assert text.count("CODEX_USAGE_RUNTIME_ARTIFACT_PIN:") == 1
+    assert "CODEX_USAGE_RUNTIME_ARTIFACT_PIN:" not in extract_workflow_job(workflow, "package")
 
 
 def test_metadata_gates_expensive_jobs_without_replacing_full_coverage() -> None:

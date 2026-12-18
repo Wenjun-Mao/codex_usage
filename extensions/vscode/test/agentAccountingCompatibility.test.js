@@ -1,16 +1,25 @@
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs/promises");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { AgentClient, AgentIncompatibleError, AgentUnavailableError } = require("../out/agentClient");
+const { AgentClient, AgentIncompatibleError, AgentUnavailableError, samePath } = require("../out/agentClient");
 const { AgentSupervisor } = require("../out/agentSupervisor");
 
 const capability = "physical-lineage-accounting-v2";
 const health = { ok: true, api_version: 1, capabilities: [capability] };
 
-async function fixture(context, payload) {
+test("managed macOS system aliases match canonical homes but not arbitrary path suffixes", () => {
+  for (const folder of ["tmp", "var"]) {
+    assert(samePath(`/${folder}/home`, `/private/${folder}/home`, "darwin"));
+    assert(!samePath(`/${folder}x/home`, `/private/${folder}x/home`, "darwin"));
+    assert(!samePath(`/${folder}/home`, `/private/${folder}/home`, "linux"));
+  }
+});
+
+async function fixture(context, payload, respond) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "accounting-compatibility-"));
   const descriptorPath = path.join(home, ".codex-usage", "agent.json");
   await fs.mkdir(path.dirname(descriptorPath));
@@ -18,6 +27,7 @@ async function fixture(context, payload) {
   const server = http.createServer((request, response) => {
     calls.push({ method: request.method, path: request.url, token: request.headers.authorization });
     response.setHeader("Content-Type", "application/json");
+    if (respond && request.url !== "/v1/health") return respond(request, response);
     response.end(JSON.stringify(request.url === "/v1/health" ? payload : { ready: true }));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -29,7 +39,10 @@ async function fixture(context, payload) {
   };
   await fs.writeFile(descriptorPath, JSON.stringify(descriptor));
   const close = async () => {
-    if (server.listening) await new Promise(resolve => server.close(resolve));
+    if (server.listening) {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   };
   context.after(async () => {
     await close();
@@ -55,6 +68,42 @@ test("Python background descriptors accept a null parent without granting transi
   assert.equal(await supervisor.stopManagedAgent(), false);
   assert.deepEqual(instance.calls.map(call => call.path), ["/v1/health"]);
 });
+
+for (const [kind, metadata] of [
+  ["explicit unknown owner", { process_owner: "unknown", parent_pid: null, launch_id: null }],
+  ["older transient without a launch ID", { process_owner: "transient", parent_pid: process.pid }],
+  ["transient from another window", { process_owner: "transient", parent_pid: process.pid, launch_id: "a".repeat(48) }],
+]) {
+  test(`compatible Python ${kind} can serve status without granting handoff or shutdown`, async context => {
+    const payload = { ...health };
+    const { home, descriptor, descriptorPath, calls } = await fixture(context, payload);
+    payload.status = { agent_pid: process.pid, codex_home: home, coverage: {}, ledger_revision: 7 };
+    await fs.writeFile(descriptorPath, JSON.stringify({ ...descriptor, ...metadata }));
+    const supervisor = new AgentSupervisor({
+      settingsFile: path.join(home, "settings.json"),
+      getCodexHome: async () => home,
+      resolveExecutable: async () => assert.fail("no controls for a foreign collector"),
+    });
+    supervisor.legacyServiceStatus = async () => ({ supported: true, installed: true, recognized: true, detail: "" });
+    const client = await supervisor.acquire();
+    assert.deepEqual(client.takeHealthStatus(), payload.status);
+    assert.equal(await supervisor.stopManagedAgent(), false);
+    await assert.rejects(supervisor.handoffLegacyService(), /another client/);
+    assert.deepEqual(calls.map(call => call.path), ["/v1/health", "/v1/health"]);
+  });
+}
+
+for (const status of [{ agent_pid: process.pid + 1 }, { codex_home: "different-home" }]) {
+  test(`authenticated health with a mismatched ${Object.keys(status)[0]} blocks launch`, async context => {
+    const { home } = await fixture(context, { ...health, status });
+    const supervisor = new AgentSupervisor({
+      settingsFile: path.join(home, "settings.json"),
+      getCodexHome: async () => home,
+      resolveExecutable: async () => assert.fail("must not mutate settings or start a second collector"),
+    });
+    await assert.rejects(supervisor.acquire(), /does not match its descriptor/);
+  });
+}
 
 for (const [name, ownership] of [
   ["null transient parent", { process_owner: "transient", parent_pid: null }],
@@ -156,7 +205,67 @@ for (const failure of ["transport", "malformed health", "malformed descriptor", 
     await assert.rejects(client.get("/v1/status"), ErrorType);
     assert.equal(client.processId, process.pid);
     assert.equal(client.descriptor.port, current.descriptor.port);
-    await assert.rejects(client.post("/v1/capture"), AgentUnavailableError);
+    await assert.rejects(client.post("/v1/capture"), /identity changed before the write/);
     assert(replacement.calls.every(call => call.path === "/v1/health"));
   });
 }
+
+test("a handoff status read cannot follow a replacement or post a capture to it", async context => {
+  const current = await fixture(context, health);
+  const replacement = await fixture(context, health);
+  const client = await AgentClient.discoverAt(current.home);
+  await current.close();
+  await fs.writeFile(current.descriptorPath, JSON.stringify({
+    ...replacement.descriptor, codex_home: current.home,
+  }));
+  await assert.rejects(client.get("/v1/status", { retry: false, timeoutMs: 500 }), AgentUnavailableError);
+  assert.equal(client.descriptor.port, current.descriptor.port);
+  assert.deepEqual(replacement.calls, []);
+});
+
+test("a stale transient descriptor cannot grant service retirement and can yield to the bundled launch", async context => {
+  const old = await fixture(context, health);
+  const ready = await fixture(context, health);
+  await fs.writeFile(old.descriptorPath, JSON.stringify({
+    ...old.descriptor, process_owner: "transient", parent_pid: process.pid, launch_id: null,
+  }));
+  await old.close();
+  const calls = [];
+  const supervisor = new AgentSupervisor({
+    settingsFile: path.join(old.home, "settings.json"),
+    getCodexHome: async () => old.home,
+    resolveExecutable: async () => "mock-collector",
+    spawn(_command, args) {
+      calls.push(args[2]);
+      const child = new EventEmitter();
+      child.unref = () => {};
+      if (args.includes("--set-codex-home")) queueMicrotask(() => child.emit("close", 0));
+      else {
+        assert(args.includes("--parent-pid"));
+        require("node:fs").writeFileSync(old.descriptorPath, JSON.stringify({
+          ...ready.descriptor, codex_home: old.home, process_owner: "transient",
+          parent_pid: process.pid, launch_id: args.at(-1),
+        }));
+      }
+      return child;
+    },
+  });
+  supervisor.legacyServiceStatus = async () => ({ supported: true, installed: true, recognized: true, detail: "" });
+  await assert.rejects(supervisor.handoffLegacyService(), /verify the collector/);
+  assert.deepEqual(calls, []);
+  const client = await supervisor.acquire();
+  assert.equal(supervisor.managedClient, client);
+  assert.deepEqual(calls, ["--parent-pid"]);
+  assert.deepEqual(ready.calls.map(call => call.path), ["/v1/health"]);
+});
+
+test("a partial handoff capture response is bounded and never replayed", { timeout: 3_000 }, async context => {
+  const current = await fixture(context, health, (_request, response) => {
+    response.write("{");
+    const timer = setInterval(() => response.write(" "), 10);
+    response.on("close", () => clearInterval(timer));
+  });
+  const client = await AgentClient.discoverAt(current.home);
+  await assert.rejects(client.post("/v1/capture", {}, 200), /timed out/);
+  assert.deepEqual(current.calls.map(call => call.path), ["/v1/health", "/v1/capture"]);
+});

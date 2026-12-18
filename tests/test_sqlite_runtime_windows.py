@@ -225,6 +225,11 @@ def test_runtime_probe_checks_actual_loaded_dll_and_dbstat():
 @pytest.mark.parametrize("filename", ["build-agent-windows-x64.ps1", "build-windows-exe.ps1"])
 def test_package_scripts_prepare_then_use_private_runtime(filename):
     script = (Path(__file__).resolve().parents[1] / "scripts" / filename).read_text()
+    if filename.startswith("build-agent-"):
+        assert "uv run --locked python scripts/build_native_agent.py win32-x64" in script
+        assert "pyinstaller" not in script and "WindowsSqliteRuntime" not in script
+        assert 'if ($LASTEXITCODE -ne 0) { throw "Native collector build or verification failed" }' in script
+        return
     assert script.index("Initialize-WindowsSqliteRuntime -RepoRoot") < script.index("uv sync --locked")
     assert "uv sync --locked --python $runtimePython --group package" in script
     assert "uv run --no-sync pyinstaller" in script

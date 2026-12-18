@@ -7,6 +7,7 @@ from stat import S_ISLNK
 from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import native_notices
 from .policy import MAX_ARCHIVE, SCHEMA, TARGETS, canonical, require
 
 AGENTS = {target: f"extension/bin/{target}/codex-usage-agent" + (".exe" if target == "win32-x64" else "")
@@ -49,6 +50,12 @@ def package_identity(data, target, version):
         "VSIX publication identity/target mismatch")
     collectors = {name for name in files if name.startswith("extension/bin/")}
     require(collectors == {AGENTS[target]}, "Foreign or missing collector")
+    if int(version.partition(".")[0]) >= 3:
+        native_notices.verify(native_notices.inventory(native_notices.LOCK.read_bytes()),
+            files.get("extension/THIRD_PARTY_NOTICES.txt", b""))
+        require(not any(name.lower().endswith((".dll", ".dylib", ".pdb", ".pyd", ".so", ".node", ".py", ".pyc"))
+            or (name.lower().endswith(".exe") and name != AGENTS[target]) for name in files),
+            "Unexpected native runtime or debugging assets")
     require(not any("src-tauri/" in name or name.startswith("extension/apps/desktop/") for name in files),
         "Native app files are not a companion release")
     assets = {name: file_identity(value) for name, value in sorted(files.items()) if name.startswith("extension/")}

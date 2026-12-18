@@ -68,6 +68,7 @@ test("a stale descriptor starts one parent-bound collector and waits for its aut
   assert.equal(calls.filter((args) => args.includes("--parent-pid")).length, 1);
   assert.deepEqual(calls.at(-1), [
     "--settings-file", "/tmp/codex-usage-agent-settings.json", "--parent-pid", "4321",
+    "--expected-codex-home", path.resolve("/tmp/codex-home"),
     "--launch-id", TEST_LAUNCH_ID,
   ]);
   assert.equal(supervisor.managedClient, client);
@@ -270,7 +271,9 @@ test("changing CODEX_HOME validates before persisting the selected home", async 
 
   await supervisor.configureCodexHome("/tmp/new-codex-home");
   assert.equal(storedHome, requestedHome);
-  assert.ok(controlCalls.some((args) => args.includes(requestedHome)));
+  assert.deepEqual(controlCalls.map(args => args.slice(2)), [[
+    "--expected-codex-home", path.resolve("/tmp/old-codex-home"), "--set-codex-home", requestedHome,
+  ]]);
 });
 
 test("a foreign collector blocks a home switch without receiving shutdown", async () => {

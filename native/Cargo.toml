@@ -1,0 +1,114 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "3.0.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+flate2 = "1"
+fs2 = "0.4"
+getrandom = { version = "0.4", features = ["std"] }
+hex = "0.4"
+httparse = "1"
+iana-time-zone = "0.1"
+jiff = "0.2"
+libc = "0.2"
+percent-encoding = "2"
+regex = "1"
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "cache", "backup", "functions", "serde_json"] }
+rustc-hash = "2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
+signal-hook = "0.4"
+tempfile = "3"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2"
+windows-sys = "0.61"
+usage-profile = { path = "crates/profile" }
+usage-ledger = { path = "crates/ledger" }
+usage-ingest = { path = "crates/ingest" }
+usage-probe = { path = "crates/probe" }
+usage-storage = { path = "crates/storage" }
+usage-agent = { path = "crates/agent" }
+usage-legacy = { path = "crates/legacy" }
+usage-web = { path = "crates/web" }
+usage-fleet = { path = "crates/fleet" }
+usage-cli = { path = "crates/cli" }
+usage-companion = { path = "crates/companion" }
+usage-dashboard = { path = "crates/dashboard" }
+usage-chart = { path = "crates/chart" }
+usage-view = { path = "crates/view" }
+usage-query = { path = "crates/query" }
+usage-metrics = { path = "crates/metrics" }
+usage-account = { path = "crates/account" }
+usage-signals = { path = "crates/signals" }
+
+[package]
+name = "codex-usage-native"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+marketplace = []
+
+[dependencies]
+libc.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rusqlite.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+iana-time-zone.workspace = true
+flate2.workspace = true
+rustc-hash.workspace = true
+percent-encoding.workspace = true
+csv.workspace = true
+clap.workspace = true
+tempfile.workspace = true
+usage-profile.workspace = true
+usage-ledger.workspace = true
+usage-ingest.workspace = true
+usage-probe.workspace = true
+usage-storage.workspace = true
+usage-agent.workspace = true
+usage-legacy.workspace = true
+usage-web.workspace = true
+usage-fleet.workspace = true
+usage-cli.workspace = true
+usage-companion.workspace = true
+usage-dashboard.workspace = true
+usage-chart.workspace = true
+usage-view.workspace = true
+usage-query.workspace = true
+usage-metrics.workspace = true
+usage-account.workspace = true
+usage-signals.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+
+[[bin]]
+name = "codex-usage-agent"
+path = "src/main.rs"
+
+[profile.release]
+overflow-checks = true
+strip = "debuginfo"

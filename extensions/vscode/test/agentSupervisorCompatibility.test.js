@@ -59,9 +59,10 @@ test("incompatibility during startup propagates immediately instead of retrying 
   await assert.rejects(supervisor.acquire(), AgentIncompatibleError);
   assert.equal(discoveries, 2);
   assert.equal(sleepCount(), 0);
-  assert.equal(calls.length, 2);
-  assert(calls[0].includes("--set-codex-home"));
-  assert(calls[1].includes("--parent-pid"));
+  assert.equal(calls.length, 1);
+  assert(!calls[0].includes("--set-codex-home"));
+  assert(calls[0].includes("--parent-pid"));
+  assert(calls[0].includes("--expected-codex-home"));
   assert.equal(supervisor.managedClient, undefined);
   assert.equal(supervisor.starting, undefined);
 });

@@ -83,6 +83,19 @@ def _records(path):
         return query_ledger_records(connection)
 
 
+def full_oracle(home, oracle):
+    # A fresh full parse is independent of bounded incremental discovery.
+    with open_ledger(oracle):
+        pass
+    outcome = refresh_cached_session_data([home / "sessions"], cache_database_path=oracle,
+        max_workers=1, auto_transitions=False, refresh_storage_metadata=False)
+    with open_ledger(oracle, read_only=True) as diagnostic:
+        errors = [row[0] for row in diagnostic.execute("select error from files where error is not null")]
+    assert not outcome.stats.file_errors and not outcome.stats.pending_files, (asdict(outcome.stats), errors)
+    synchronize_parser_workset(oracle)
+    return _records(oracle)
+
+
 def driver(executable, *, stall_after_cold=False, scratch=None, state_path=None):
     if os.name == "posix":
         assert os.getpgrp() == os.getpid(), "driver requires its outer owned process group"
@@ -150,20 +163,7 @@ def driver(executable, *, stall_after_cold=False, scratch=None, state_path=None)
                     while True:
                         time.sleep(1)
 
-                def full_oracle(stage):
-                    # A fresh full parse is independent of bounded incremental
-                    # discovery, which may legitimately leave work pending.
-                    oracle = root / f"oracle-{stage}.sqlite3"
-                    with open_ledger(oracle):
-                        pass
-                    outcome = refresh_cached_session_data([home / "sessions"], cache_database_path=oracle,
-                        max_workers=1, auto_transitions=False, refresh_storage_metadata=False)
-                    with open_ledger(oracle, read_only=True) as diagnostic:
-                        errors = [row[0] for row in diagnostic.execute("select error from files where error is not null")]
-                    assert not outcome.stats.file_errors and not outcome.stats.pending_files, (asdict(outcome.stats), errors)
-                    synchronize_parser_workset(oracle)
-                    return _records(oracle)
-                assert _records(db) == full_oracle("cold"), "cold frozen capture differs from serial oracle"
+                assert _records(db) == full_oracle(home, root / "oracle-cold.sqlite3"), "cold frozen capture differs from serial oracle"
                 cold["oracle_equal"] = True
 
                 unchanged = client._request(descriptor, "POST", "/v1/capture", {})
@@ -180,7 +180,7 @@ def driver(executable, *, stall_after_cold=False, scratch=None, state_path=None)
                     totals = tuple(connection.execute("select count(*),sum(input_tokens),sum(cached_input_tokens),sum(output_tokens),sum(total_tokens) from ledger_usage_events").fetchone())
                 assert totals == (12012, TOKENS.input_tokens*12012, TOKENS.cached_input_tokens*12012,
                                   TOKENS.output_tokens*12012, TOKENS.total_tokens*12012)
-                actual, expected = _records(db), full_oracle("appended")
+                actual, expected = _records(db), full_oracle(home, root / "oracle-appended.sqlite3")
                 if actual != expected:
                     first = next(((asdict(a), asdict(b)) for a, b in zip(actual, expected) if a != b), None)
                     raise AssertionError(f"incremental frozen capture differs from serial oracle: counts={len(actual)}/{len(expected)}, first={first}")

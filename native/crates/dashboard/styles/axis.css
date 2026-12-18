@@ -1,0 +1,16 @@
+.ub-axis-linked {min-width:0;margin-top:14px}
+    .ub-linked-head {display:grid;gap:18px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+    .ub-linked-heading {min-width:0}
+    .ub-linked-axis-name {display:flex;align-items:flex-start;gap:7px;font-size:13px;line-height:18px;margin-bottom:3px}
+    .ub-linked-axis-name strong {font-weight:650;overflow-wrap:anywhere}
+    .ub-bar-key {display:flex;flex-direction:column;width:10px;height:14px;flex-shrink:0;margin-top:2px}
+    .ub-bar-key i {display:block;flex:1;min-height:3px}
+    .ub-dot-key {display:block;width:7px;height:7px;border-radius:50%;background:var(--text);flex-shrink:0;margin-top:6px}
+    .ub-account-heading {text-align:right}
+    .ub-account-heading .ub-linked-axis-name,.ub-account-heading .ub-meter-legend {justify-content:flex-end}
+    .ub-account-heading .ub-meter-legend {margin:8px 0}
+    .ub-account-heading .ub-meter-legend span:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+    /* Match tick centers to the plot plus SVG marker room and wrapper padding. */
+    .ub-axis-linked .ub-axis {height:calc(var(--ub-axis-height,180px) + 14px)}
+    .ub-linked-head:not(:has(.ub-account-heading)) {grid-template-columns:minmax(0,1fr)}
+    @media(max-width:560px) {.ub-linked-head {gap:14px}}

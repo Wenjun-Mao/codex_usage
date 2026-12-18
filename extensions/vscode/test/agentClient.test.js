@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { AgentClient, resolveCodexHome, samePath, settingsFilePath } = require("../out/agentClient");
+const { resolveHomePath } = require("../out/collectorPaths");
 const compatibleHealth = { ok: true, api_version: 1, capabilities: ["physical-lineage-accounting-v2"] };
 
 test("settings path and custom Codex home follow the shared contract", async () => {
@@ -22,6 +23,57 @@ test("settings path and custom Codex home follow the shared contract", async () 
 test("descriptor home comparison follows Windows path casing", () => {
   assert.equal(samePath("C:\\Users\\Test\\.codex", "c:\\users\\test\\.CODEX", "win32"), true);
   assert.equal(samePath("/Users/Test/.codex", "/users/test/.codex", "darwin"), false);
+});
+
+test("Windows tilde homes use the profile for both separators, never the workspace", () => {
+  const env = { USERPROFILE: "C:\\Profiles\\Fixture", HOME: "D:\\Other" };
+  const resolve = value => resolveHomePath(value, env, "win32");
+  assert.equal(resolve("~"), env.USERPROFILE);
+  for (const spelling of ["~/.codex", "~\\.codex"]) {
+    assert.equal(resolve(spelling), "C:\\Profiles\\Fixture\\.codex");
+  }
+  assert.equal(resolve("~/nested\\.codex"), "C:\\Profiles\\Fixture\\nested\\.codex");
+  assert.equal(resolve("~other/.codex"), path.win32.resolve("~other/.codex"));
+});
+
+test("tilde settings and environment homes resolve under the same profile", async context => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-usage-tilde-"));
+  context.after(() => fs.rm(root, { recursive: true, force: true }));
+  const env = { HOME: root, USERPROFILE: root, CODEX_USAGE_DATA_DIR: "~/data", CODEX_HOME: "~/first" };
+  const settings = path.join(root, "data", "settings.json");
+  assert.equal(settingsFilePath(env), settings);
+  assert.equal(await resolveCodexHome(env), path.join(root, "first"));
+  await fs.mkdir(path.dirname(settings));
+  for (const sep of new Set(["/", path.sep])) {
+    env.CODEX_USAGE_DATA_DIR = "~" + sep + "data";
+    await fs.writeFile(settings, JSON.stringify({ codex_home: "~" + sep + "second" }));
+    assert.equal(await resolveCodexHome(env), path.join(root, "second"));
+  }
+});
+
+test("home spelling follows filesystem identity without following linked ancestors", async context => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-usage-selection-"));
+  context.after(() => fs.rm(root, { recursive: true, force: true }));
+  const actual = path.join(root, "selected-home");
+  const spelling = path.join(root, "SELECTED-HOME");
+  await fs.mkdir(actual);
+  const other = await fs.stat(spelling).catch(() => undefined);
+  if (!other) await fs.mkdir(spelling);
+  const settings = path.join(root, "settings.json");
+  const resolve = () => resolveCodexHome({ CODEX_USAGE_DATA_DIR: root });
+  await fs.writeFile(settings, JSON.stringify({ codex_home: spelling }));
+  const selected = await resolve();
+  if (process.platform === "darwin") {
+    assert.equal(selected, await fs.realpath(other ? actual : spelling));
+  } else {
+    assert.equal(selected, spelling);
+  }
+  const link = path.join(root, "alias");
+  await fs.symlink(actual, link, process.platform === "win32" ? "junction" : "dir");
+  await fs.writeFile(settings, JSON.stringify({ codex_home: path.join(link, "missing") }));
+  await assert.rejects(resolve(), /symbolic links/);
+  await fs.writeFile(settings, JSON.stringify({ codex_home: link }));
+  await assert.rejects(resolve(), /symbolic links/);
 });
 
 test("agent discovery authenticates health and subsequent requests", async (context) => {

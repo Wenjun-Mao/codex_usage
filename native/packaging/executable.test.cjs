@@ -1,0 +1,93 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { inspectExecutable } = require("./executable.cjs");
+const { inspectRelease } = require("./release.cjs");
+
+// Layout-only PE image, not runnable. No Windows toolchain needed for parser tests.
+function windows(importName = "KERNEL32.dll") {
+  const b = Buffer.alloc(1024);
+  const header = 0x80;
+  const opt = header + 24;
+  const section = opt + 240;
+  b.write("MZ");
+  b.writeUInt32LE(header, 0x3c);
+  b.write("PE", header);
+  b.writeUInt16LE(0x8664, header + 4);
+  b.writeUInt16LE(1, header + 6);
+  b.writeUInt16LE(240, header + 20);
+  b.writeUInt16LE(2, header + 22);
+  b.writeUInt16LE(0x20b, opt);
+  b.writeUInt32LE(0x1000, opt + 16);
+  b.writeUInt16LE(3, opt + 68);
+  b.writeUInt32LE(16, opt + 108);
+  b.writeUInt32LE(0x1010, opt + 120);
+  b.writeUInt32LE(40, opt + 124);
+  b.writeUInt32LE(0x1000, section + 12);
+  b.writeUInt32LE(512, section + 16);
+  b.writeUInt32LE(512, section + 20);
+  b.writeUInt32LE(0x20000000, section + 36);
+  b.writeUInt32LE(0x1080, 0x210 + 12);
+  b.write(importName, 0x280);
+  return b;
+}
+
+const inspect = data => inspectExecutable(data, "win32-x64");
+
+test("PE parser requires Windows x64 native executable and bounded ordinary imports", () => {
+  assert.deepEqual(inspect(windows()).imports, ["kernel32.dll"]);
+  assert.throws(() => inspect(windows("python312.dll")), /Python/);
+  assert.throws(() => inspect(windows("sidecar.dll")), /Unexpected DLL/);
+  assert.throws(() => inspect(windows("..\\kernel32.dll")), /Unexpected DLL/);
+  assert.throws(() => inspectExecutable(windows(), "darwin-arm64"), /Mach-O/);
+  assert.throws(() => inspect(windows().subarray(0, 1000)), /Truncated/);
+  for (const [offset, value] of [
+    [0x84, 0xaa64], [0x96, 0x2002], [0x98, 0x10b], [0x98 + 68, 2],
+    [0x98 + 112 + 13 * 8, 1], [0x210 + 12, 0x3000], [0x98 + 124, 20],
+  ]) {
+    const binary = windows();
+    binary.writeUInt16LE(value, offset);
+    assert.throws(() => inspect(binary));
+  }
+});
+
+test("refuse scripts, ZIP payloads, unsupported targets and truncated native headers", () => {
+  for (const target of ["darwin-arm64", "win32-x64"]) {
+    for (const header of ["#!/bin/sh", "PK\x03\x04", "MZ", "\xcf\xfa\xed\xfe"]) {
+      assert.throws(() => inspectExecutable(Buffer.from(header.padEnd(512), "latin1"), target));
+    }
+  }
+  assert.throws(() => inspectExecutable(windows(), "linux-x64"), /Unsupported/);
+});
+
+test("production disallows dynamic MSVC and embedded build paths", () => {
+  assert.equal(inspectRelease(windows(), "win32-x64").collector_sha256.length, 64);
+  assert.throws(() => inspectRelease(windows("VCRUNTIME140.dll"), "win32-x64"), /language runtime/);
+  for (const [value, encoding, offset] of [
+    ["/Users/builder/work", "latin1", 0x310],
+    ["C:\\Users\\builder\\.cargo\\registry\\src", "utf16le", 0x311],
+    ["/home/runner/work", "utf16le", 0x310],
+  ]) {
+    const binary = windows();
+    binary.write(value, offset, encoding);
+    assert.throws(() => inspectRelease(binary, "win32-x64"), /builder path/);
+  }
+});
+
+test("archive signatures are binary; pointer bytes are not folded to uppercase", () => {
+  const image = windows();
+  // Observed little-endian native addresses in the release Mach-O.
+  for (const [index, offset] of [0x7a7970, 0x7a7950].entries()) {
+    image.writeUInt32LE(offset, 0x310 + index * 4);
+  }
+  assert.deepEqual(inspect(image).imports, ["kernel32.dll"]);
+  for (const [value, offset, enc] of [
+    ["PYZ\0", 0x310, "latin1"], ["PYZ\0", 0x311, "utf16le"],
+    ["PYZ\0", 0x310, "utf16le"], ["LiBPytHon", 0x311, "latin1"],
+  ]) {
+    const withMarker = Buffer.from(image);
+    withMarker.write(value, offset, enc);
+    assert.throws(() => inspect(withMarker), /Python/);
+  }
+});

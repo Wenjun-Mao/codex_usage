@@ -1,0 +1,81 @@
+    .report-view-tabs {
+      display: flex;
+      gap: 22px;
+      margin: 20px 0 0;
+      overflow-x: auto;
+      border-bottom: 1px solid var(--border);
+    }
+    .report-view-target {
+      display: block;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+    }
+    .report-view-tab {
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      min-height: 38px;
+      padding: 7px 2px 8px;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 650;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .report-view-tab:hover { color: var(--text); }
+    .report-view-tab:focus-visible {
+      border-radius: 3px;
+      outline: 2px solid var(--accent-strong);
+      outline-offset: 2px;
+    }
+    .report-view-tab-usage {
+      border-bottom-color: var(--accent);
+      color: var(--text);
+    }
+    .report-view {
+      display: none;
+      min-width: 0;
+      padding-top: 18px;
+    }
+    .report-view-usage { display: block; }
+    .report-view > .section:first-child {
+      border-top: 0;
+      padding-top: 0;
+    }
+    .usage-view-context { margin-bottom: 4px; }
+
+    .report-shell:has(.report-view-target-storage:target) .report-view-usage {
+      display: none;
+    }
+    .report-shell:has(.report-view-target-storage:target) .report-view-task-storage {
+      display: block;
+    }
+    .report-shell:has(.report-view-target-storage:target) .report-view-tab-usage {
+      border-bottom-color: transparent;
+      color: var(--muted);
+    }
+    .report-shell:has(.report-view-target-storage:target) .report-view-tab-storage {
+      border-bottom-color: var(--accent);
+      color: var(--text);
+    }
+
+    .report-shell[data-active-report-view] .report-view { display: none; }
+    .report-shell[data-active-report-view="usage"] .report-view-usage,
+    .report-shell[data-active-report-view="task-storage"] .report-view-task-storage {
+      display: block;
+    }
+    .report-shell[data-active-report-view] .report-view-tab {
+      border-bottom-color: transparent;
+      color: var(--muted);
+    }
+    .report-shell[data-active-report-view="usage"] .report-view-tab-usage,
+    .report-shell[data-active-report-view="task-storage"] .report-view-tab-storage {
+      border-bottom-color: var(--accent);
+      color: var(--text);
+    }
+    @media (max-width: 720px) {
+      .report-view-tabs { gap: 18px; margin-top: 16px; }
+      .report-view { padding-top: 16px; }
+    }

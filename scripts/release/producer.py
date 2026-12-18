@@ -12,7 +12,7 @@ from run_visual_suite import SCRIPTS
 from .archives import inspect_payload
 from .policy import JOBS, REPOSITORY, SCHEMA, WORKFLOW, canonical, contract_files, contract_identity, digest, package_version, positive, require
 from .latency_context import validate_context
-from .runtime_proof import bind_evidence
+from .runtime_proof import bind_evidence, native_packages
 
 MARKER = "CODEX_GATE_RECEIPT "
 
@@ -25,8 +25,10 @@ def source_context(root, env=os.environ):
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
     require(head == sha, "Actual checkout HEAD differs from declared source")
     files = contract_files(root)
-    subprocess.run(["git", "ls-files", "--error-unmatch", "--", *files], cwd=root,
-        check=True, capture_output=True)
+    # Keep each command under the Windows process command-line limit.
+    for start in range(0, len(files), 100):
+        subprocess.run(["git", "ls-files", "--error-unmatch", "--", *files[start:start + 100]],
+            cwd=root, check=True, capture_output=True)
     subprocess.run(["git", "diff", "--exit-code", "HEAD"], cwd=root,
         check=True, capture_output=True)
     return {"repository": REPOSITORY, "repository_id": positive(env["GITHUB_REPOSITORY_ID"]),
@@ -70,9 +72,24 @@ def validate_payload(metadata, files, gate, *, origin=None, journal=None):
     elif gate in ("core", "metadata"):
         metadata["tests"] = validate_python(files, gate)
     elif gate.startswith("package-"):
-        from .collector_proof import validate_collector_proof
         metadata["extension_tests"] = validate_extension(files)
-        metadata["collector_parallel"] = validate_collector_proof(files, metadata["package"])
+        if native_packages(metadata["source"]["version"]):
+            from .native_runtime import validate_native_runtime, validate_wal, validate_windows
+            from .native_tests import STARTUP_CASES, validate_native_reports, validate_native_tests
+            from .native_collector_proof import validate_collector_proof
+            require(STARTUP_CASES <= set(metadata["extension_tests"]["passed"]),
+                    "Missing 3.x extension startup/handoff tests")
+            metadata["native_runtime"] = validate_native_runtime(files, metadata["package"])
+            metadata["wal"] = validate_wal(files, metadata["native_runtime"])
+            metadata["rust_tests"] = validate_native_tests(files, metadata["package"]["target"])
+            metadata["collector_native"] = validate_collector_proof(files, metadata["package"])
+            if gate == "package-win32-x64":
+                metadata["windows_desktop"] = validate_windows(files, metadata["source"], metadata["package"])
+            else:
+                metadata["native_reports"] = validate_native_reports(files, metadata["package"])
+        else:
+            from .collector_proof import validate_collector_proof
+            metadata["collector_parallel"] = validate_collector_proof(files, metadata["package"])
     return metadata
 
 

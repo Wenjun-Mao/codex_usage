@@ -31,11 +31,15 @@ def verify_archive(archive: Path, target: str) -> None:
 
 
 def main() -> None:
+    from release.archives import package_identity
+    from release.policy import package_version
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("target", choices=AGENTS)
     args = parser.parse_args()
     verify_archive(args.archive, args.target)
+    package_identity(args.archive.read_bytes(), args.target, package_version())
     print(f"Verified {args.target} VSIX: {args.archive}")
 
 

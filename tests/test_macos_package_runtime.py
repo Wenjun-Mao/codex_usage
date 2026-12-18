@@ -109,6 +109,10 @@ def test_hosted_packaging_rejects_missing_prepared_runtime(tmp_path):
 @pytest.mark.parametrize("filename", ENTRYPOINTS)
 def test_entrypoint_prepares_before_output_deletion_and_keeps_downstream_no_sync(filename):
     source = (ROOT / "scripts" / filename).read_text()
+    if filename.startswith("build-agent-"):
+        assert "exec uv run --locked python scripts/build_native_agent.py darwin-arm64" in source
+        assert not any(term in source for term in ("rm -f", "pyinstaller", "macos-package-runtime"))
+        return
     assert 'source "$repo_root/scripts/macos-package-runtime.sh"' in source
     assert source.index('prepare_macos_package_runtime "$repo_root"') < source.index("rm -f")
     assert source.index('prepare_macos_package_runtime "$repo_root"') < source.index("mkdir -p")

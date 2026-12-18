@@ -77,6 +77,7 @@ def contract_files(root=ROOT):
               "scripts/allowance_native_journey.py"]
     files += ["scripts/" + name for name in (
         "build-agent-macos-arm64.sh", "build-agent-windows-x64.ps1",
+        "collector_smoke_native.py", "packaged_native_smoke.py", "packaged_native_workload_smoke.py",
         "smoke-test-packaged-agent.py", "packaged_agent_parallel_smoke.py",
         "collector_smoke_environment.py",
         "packaged_parallel_cache_smoke.py", "observed_speed_fixture.py", "collector_smoke_owner.py",
@@ -90,6 +91,25 @@ def contract_files(root=ROOT):
         "verify_packaged_sqlite.py", "packaged_wal_smoke.py")]
     files += ["src/codex_usage/sqlite_runtime.py", ".github/workflows/qualification-runtime.yml",
         "scripts/qualification_runtime.py", "scripts/check_qualification_runtime.py"]
+    files += [".gitattributes", "native/.gitattributes", "native/Cargo.toml", "native/Cargo.lock",
+        "extensions/vscode/THIRD_PARTY_NOTICES.txt", "extensions/vscode/.vscodeignore",
+        "scripts/native_notices.py",
+        "native/qualification/reference_process.rs", "native/packaging/executable.cjs",
+        "native/packaging/release.cjs", "native/packaging/executable.test.cjs",
+        "scripts/build_native_agent.py", "scripts/qualify_rust.py",
+        "native/editor/webview.cjs", "native/qualification/windows/workload.py",
+        "native/qualification/windows/processes.py",
+        "native/qualification/handoff/profiles.py", "native/qualification/handoff/rollouts.py",
+        "native/qualification/handoff/audit.py",
+        "scripts/accept_disposable_handoff.js", "extensions/vscode/tsconfig.json"]
+    # Include compile-time data (including SQL, CSS and pricing), and the
+    # actual client sources and packaging entrypoints, not target/ or out/.
+    for directory in ("native/crates", "native/src", "native/tests",
+                      "native/qualification/windows/desktop", "native/qualification/report", "extensions/vscode/src",
+                      "extensions/vscode/scripts"):
+        files += [path.relative_to(root).as_posix() for path in (root / directory).rglob("*")
+                  if path.is_file() and path.suffix in {".toml", ".rs", ".sql", ".css", ".json",
+                      ".ts", ".js", ".cjs", ".mjs", ".py", ".sh", ".ps1"}]
     return sorted(set(files))
 
 

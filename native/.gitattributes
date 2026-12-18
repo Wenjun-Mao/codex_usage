@@ -1,0 +1,2 @@
+# Embedded schema, CSS, and fixture bytes must be identical on Windows.
+* text=auto eol=lf

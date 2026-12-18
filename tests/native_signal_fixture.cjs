@@ -62,6 +62,9 @@ Module._load = function (name, ...args) {
 };
 async function exercise() {
   const host = require(path.resolve("scripts/vscode_breakdown_acceptance.js"));
+  const state = path.join(process.env.CODEX_HOME, ".codex-usage");
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, "agent.json"), "{}");
   fs.writeFileSync(path.join(root, "theme-request.json"), JSON.stringify({serial: 1}));
   if (fault === "ok") await host.run();
   else await assert.rejects(host.run(), new RegExp("injected " + fault + " failure"));

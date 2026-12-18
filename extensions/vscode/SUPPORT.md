@@ -13,5 +13,9 @@ Task Transfer was retired in 2.13.0. Existing chats and transfer files remain
 untouched. Codex native handoff supports connected hosts with matching saved Git
 projects, not offline recovery.
 
-Never attach raw Codex task JSONLs, `agent.json`, the durable ledger, Task
+For a failed 3.x upgrade, keep the ledger and all adjacent backup directories,
+receipts and sidecar files together. Report the error and available free space.
+Do not run a 2.x collector on the upgraded directory or reset it for diagnosis.
+
+Never attach raw Codex task JSONLs, `agent.json`, the durable ledger, recovery snapshots, receipts, Task
 Transfer files, or unredacted logs publicly.

@@ -16,7 +16,7 @@ from .policy import GATES, JOBS, REPOSITORY, SCHEMA, TARGETS, WORKFLOW, canonica
 from .producer import MARKER, artifact_name, validate_payload
 from .git_journal import Journal
 from .latency_context import timing_fields, validate_context, validate_timing_fields
-from .runtime_proof import RUNTIME_TARGETS, runtime_pair, validate_evidence
+from .runtime_proof import runtime_targets, runtime_pair, validate_evidence
 
 GATE_READ_WORKERS = 3
 
@@ -137,7 +137,7 @@ class Proofs:
         manifest = receipt["manifest"]
         require(type(manifest.get("schema")) is int and manifest["schema"] == SCHEMA and manifest.get("gate") == gate
             and manifest.get("source") == receipt["source"], "Foreign payload declaration")
-        if gate in RUNTIME_TARGETS:
+        if gate in runtime_targets(self.version):
             validate_evidence(gate, manifest.get("runtime_preparation"), origin, manifest["files"])
         if gate.startswith("visual-"):
             children = [child for child, *_ in SCRIPTS[gate.removeprefix("visual-")]]

@@ -45,6 +45,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusItem.command = "codexUsage.openDashboard";
   statusItem.text = "$(pulse) Codex Usage: Connecting";
+  statusItem.tooltip = "Keep VS Code open. The first upgrade may take several minutes to back up and verify the ledger.";
   statusItem.show();
   agentSupervisor = new AgentSupervisor({
     settingsFile: settingsFilePath(),
@@ -85,22 +86,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("codexUsage.reviewProjectTransitions", reviewTransitions),
     vscode.commands.registerCommand("codexUsage.analyzeTaskStorage", (treeId?: unknown) => storage.analyze(treeId)),
     vscode.commands.registerCommand("codexUsage.configure", configureCollector),
-    vscode.commands.registerCommand("codexUsage.handoffLegacyService", handoffLegacyService),
+    vscode.commands.registerCommand("codexUsage.handoffLegacyService", () => handoffLegacyService()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("codexUsage") && panel) {
         void refreshVisibleDashboard({ showLoading: !event.affectsConfiguration("codexUsage.theme"), showErrors: true });
       }
     }),
   );
-  await refreshStatus(false);
-  statusTimer = setInterval(() => void refreshStatus(false), STATUS_REFRESH_INTERVAL_MS);
+  // Keep commands available while the collector prepares a large existing ledger.
+  let polling = false;
+  const poll = () => {
+    if (polling) return;
+    polling = true;
+    void refreshStatus(false).finally(() => { polling = false; });
+  };
+  statusTimer = setInterval(poll, STATUS_REFRESH_INTERVAL_MS);
+  poll();
 }
 
 export async function deactivate(): Promise<void> {
-  if (statusTimer) clearInterval(statusTimer);
+  clearInterval(statusTimer);
+  statusTimer = undefined;
   dashboardRefresh.close();
   panel = undefined;
-  await agentSupervisor?.stopManagedAgent();
+  await agentSupervisor?.stopManagedAgent(true);
 }
 
 async function openDashboard(): Promise<void> {
@@ -253,12 +262,13 @@ async function selectView(view: ReportView): Promise<void> {
 
 async function acquireAgentClient(interactive: boolean): Promise<AgentClient | undefined> {
   try {
-    return await agentSupervisor.acquire();
+    return await agentSupervisor.acquire(interactive);
   } catch (error) {
+    if (statusTimer === undefined) return undefined;
     output.appendLine(`[collector] ${errorMessage(error)}`);
     if (!interactive) return undefined;
     const selected = await vscode.window.showErrorMessage(
-      `Codex Usage could not start its bundled collector: ${errorMessage(error)}`,
+      `Codex Usage could not connect to the collector: ${errorMessage(error)}`,
       "Set Up Collector",
     );
     if (selected === "Set Up Collector") await configureCollector();
@@ -274,18 +284,15 @@ async function configureCollector(): Promise<void> {
   );
   if (!selected) return;
   if (selected.action === "home") {
-    await chooseCodexHome(codexHome => changeCollector(() => agentSupervisor.configureCodexHome(codexHome)));
+    await chooseCodexHome(target => changeCollector(() => agentSupervisor.configureCodexHome(target, codexHome)));
     return;
   }
   if (selected.action === "handoff") {
-    await handoffLegacyService();
+    await handoffLegacyService(codexHome);
     return;
   }
-  const client = await acquireAgentClient(false);
-  if (!client) {
-    void vscode.window.showErrorMessage("Choose a valid CODEX_HOME folder before configuring the collector.");
-    return;
-  }
+  const client = await acquireAgentClient(true);
+  if (!client) return;
   if (selected.action === "interval") await configureCaptureInterval(client, async interactive => { await refreshStatus(interactive); });
   else if (selected.action === "transitions") await configureProjectTransitions(client);
   else if (selected.action === "migration") {
@@ -310,11 +317,11 @@ async function configureProjectTransitions(client: AgentClient): Promise<void> {
   );
 }
 
-
-
-async function handoffLegacyService(): Promise<void> {
+async function handoffLegacyService(selectedHome?: string): Promise<void> {
   try {
+    const home = selectedHome ?? await agentSupervisor.currentCodexHome();
     const status = await agentSupervisor.legacyServiceStatus();
+    if (!status.supported) throw new Error("Legacy service management is unavailable for this collector.");
     if (!status.installed) {
       void vscode.window.showInformationMessage("No legacy Codex Usage background service is registered.");
       return;
@@ -330,7 +337,7 @@ async function handoffLegacyService(): Promise<void> {
     if (choice !== "Retire Service and Continue") return;
     const result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: "Handing capture to VS Code" },
-      () => changeCollector(() => agentSupervisor.handoffLegacyService()),
+      () => changeCollector(() => agentSupervisor.handoffLegacyService(home)),
     );
     void vscode.window.showInformationMessage(
       `VS Code now owns capture for ${result.codexHome}. Ledger revision ${result.ledgerRevision} is available. You can uninstall the old native preview without deleting shared Codex Usage data.`,
@@ -350,10 +357,11 @@ function clearDashboardForCollectorChange(): void {
 }
 
 async function changeCollector<T>(change: () => Promise<T>): Promise<T> {
+  if (!collectorContext.ready) throw new Error("Wait for the current collector change to finish.");
   return collectorContext.change(change, clearDashboardForCollectorChange, async generation => {
-    await refreshStatus(false, false);
-    if (!collectorContext.matches(generation) || !panel) return;
-    if (panel.visible) await refreshVisibleDashboard();
+    const status = await refreshStatus(false, false);
+    if (!collectorContext.matches(generation) || !panel || !status) return;
+    if (panel.visible) await refreshVisibleDashboard({ showErrors: false });
     else refreshWhenVisible = true;
   });
 }
@@ -366,17 +374,13 @@ async function refreshStatus(
 ): Promise<AgentStatus | undefined> {
   if (!collectorContext.ready) return;
   const current = collectorContext.statusTicket();
-  const client = connected ?? await acquireAgentClient(interactive);
-  if (!current()) return;
-  if (!client) {
-    statusItem.text = "$(tools) Codex Usage: Setup Required";
-    statusItem.tooltip = "Run Codex Usage: Set Up Collector. Scheduled capture runs while VS Code is open.";
-    return;
-  }
   try {
+    const client = connected ?? await (interactive ? acquireAgentClient(true) : agentSupervisor.acquire(false));
+    if (!current() || statusTimer === undefined || !client) return;
     const authenticated = client.takeHealthStatus();
-    const status = (forceFresh ? undefined : authenticated) ?? await client.get<AgentStatus>("/v1/status");
-    if (!current()) return;
+    const status = (forceFresh ? undefined : authenticated) ??
+      await client.get<AgentStatus>("/v1/status", { retry: false, timeoutMs: 15_000 });
+    if (!current() || statusTimer === undefined) return;
     latestStatus = status;
     statusItem.text = status.capture_running ? "$(sync~spin) Codex Usage: Capturing" :
       captureFailed(status) ? "$(warning) Codex Usage: Capture failed" :
@@ -389,7 +393,8 @@ async function refreshStatus(
     }
     return status;
   } catch (error) {
-    if (!current()) return;
+    if (!current() || statusTimer === undefined) return;
+    output.appendLine(`[collector] ${errorMessage(error)}`);
     statusItem.text = "$(warning) Codex Usage: Unavailable";
     statusItem.tooltip = errorMessage(error);
   }

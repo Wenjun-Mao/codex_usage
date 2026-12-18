@@ -72,6 +72,27 @@ reopening, capture resumes against the same ledger. Quota snapshots missed while
 VS Code is closed may be impossible to reconstruct later; inspect the report's
 observation timestamps before treating a quota history as continuous.
 
+## Upgrading From 2.x
+
+Close older VS Code windows first. If you have a registered background
+collector, use **Codex Usage: Retire Legacy Background Service** for its
+explicit handoff. A healthy existing writer can remain in charge until
+that handoff. Do not run two versions against the same ledger.
+
+The first managed 3.x collector makes and verifies a recovery snapshot
+of an existing ledger before changing it. Allow space for a full copy
+plus SQLite working space. Large upgrades can take several minutes.
+Keep the `usage-ledger.sqlite3.schema-*-backup-*` directory and the
+`usage-ledger.sqlite3.native-v3.json` receipt beside the ledger under
+`CODEX_HOME/.codex-usage`. These contain private data. Subsequent starts
+verify the handoff, not a new backup of the upgraded ledger.
+
+Older collectors cannot resume writing after the handoff. If the upgrade
+stops, retain the entire directory, check free space and the **Codex Usage**
+output, and retry with 3.x. Do not reset local data, delete the receipt,
+or overwrite later captures with the old snapshot. For recovery, stop all
+writers and work on a separate copy of the verified pre-upgrade snapshot.
+
 ## Capture And History
 
 The collector reconciles active and archived task directories at the configured
@@ -262,15 +283,19 @@ diagnostics stay local. The Marketplace extension updates through VS Code. See
 
 ## Development
 
-The repository contains a Python collector/core and a TypeScript VS Code
-extension under `extensions/vscode`. The Python executable and loopback protocol
-are private implementation details; there is no public `codex-usage` console
-script.
+The TypeScript extension under `extensions/vscode` packages one
+[native Rust collector](native/README.md) per platform. The Python
+reference implementation remains for comparison, migration tests and
+release tooling. It is not bundled or invoked for dashboard reports.
+Neither the executable nor its local protocol is a public API.
 
-Run the core gates from the repository root:
+Use Rust 1.98.0 with native build tools on the target platform. See the
+[qualification guide](native/qualification/release.md) for the production
+profile, compatibility tests and editor checks. From the repository root:
 
 ```bash
-uv sync --all-groups
+cargo test --locked --manifest-path native/Cargo.toml --workspace
+uv sync --locked --all-groups
 uv run pytest -q
 uv run ruff check .
 ```

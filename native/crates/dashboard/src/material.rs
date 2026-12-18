@@ -1,0 +1,119 @@
+//! Retain one verified selection, not the individual events or any dynamic
+//! allowance HTML. Navigation, elapsed deadlines and commands stay per-request.
+use crate::{comparison, coverage, economics, summary, temporal};
+use anyhow::{Context, Result};
+use rusqlite::Connection;
+use serde_json::Value;
+use usage_account::Prices;
+use usage_agent::ApiError;
+use usage_metrics::{Filter, SpeedReport, SpeedSnapshot};
+use usage_query::{Query, Selection, Usage, summarize};
+
+pub struct Material {
+    pub key: String,
+    pub data: Usage,
+    pub before: String,
+    pub after: String,
+    speed: SpeedSnapshot,
+}
+
+impl Material {
+    pub fn read(
+        db: &Connection,
+        s: &Selection,
+        prices: &Prices,
+        status: &Value,
+        key: String,
+        scope: &str,
+    ) -> Result<Self> {
+        let filter = Filter {
+            start_us: s.start_us,
+            end_us: s.end_us,
+            timezone: s.timezone,
+            projects: &s.projects,
+            transitions: s.transitions,
+            theme: &s.theme,
+            scope,
+        };
+        let partial_notice = coverage::projects(db, s, status)?;
+        let partial = !partial_notice.is_empty();
+        let data = summarize(db, s, prices).context("prepare selected usage")?;
+        let mut base = Query::new();
+        base.insert("range".into(), vec![s.kind.clone()]);
+        let speed =
+            SpeedSnapshot::read(db, &filter, &base, s.today).context("prepare output speed")?;
+        let overview = speed.report()?;
+        let mut before = summary::kpis(&data, s, partial);
+        before += &coverage::moves(db, s)?;
+        let mut after = economics::render(&data);
+        let image_filter = Filter {
+            projects: s.image_projects(),
+            ..filter
+        };
+        let images = usage_metrics::images(db, &image_filter, &status["image_backfill"])
+            .context("prepare image summary")?;
+        after += &images.0;
+        after.push_str(r#"<div class="dashboard-grid">"#);
+        after += &temporal::trend(&data, s, partial);
+        after += &temporal::heatmap(&data, partial);
+        after.push_str("</div>");
+        after += &summary::activity(&data);
+        after += &comparison::render(&data, &overview, &partial_notice);
+        Ok(Self {
+            key,
+            data,
+            before,
+            after,
+            speed,
+        })
+    }
+
+    pub fn speed(&self, query: &Query) -> Result<SpeedReport> {
+        Ok(self
+            .speed
+            .navigate(query)
+            .map_err(|_| ApiError::bad_request("Invalid speed navigation"))?)
+    }
+    pub fn reusable(&self) -> bool {
+        self.data.all.total.responses <= 250_000
+            && self.before.len() + self.after.len() <= 16 * 1024 * 1024
+    }
+}
+
+pub fn document(
+    theme: &str,
+    status: &Value,
+    selected: &Material,
+    allowance: &str,
+    breakdown: &str,
+    speed: &str,
+) -> String {
+    let notice = coverage::warning(status);
+    let mut html = format!(
+        r#"<!doctype html>
+<html lang="en" data-codex-theme="{theme}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Codex Usage Report</title>
+  <style>
+{}
+  </style>
+</head>
+<body>
+  <main class="report-shell report-shell-embedded">
+    {notice}<section id="report-usage" class="report-view report-view-usage" data-report-view="usage" aria-label="Usage">"#,
+        crate::CSS
+    );
+    for piece in [
+        &selected.before,
+        allowance,
+        &selected.after,
+        breakdown,
+        speed,
+    ] {
+        html.push_str(piece);
+    }
+    html.push_str("</section>\n  </main>\n</body>\n</html>");
+    html
+}

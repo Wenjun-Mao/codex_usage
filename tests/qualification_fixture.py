@@ -30,7 +30,9 @@ def package_bytes(target="darwin-arm64", version="2.12.2"):
     xml = (f'<PackageManifest xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">'
         f'<Metadata><Identity Id="codex-usage-dashboard" Version="{version}" Publisher="wenjun-mao" '
         f'TargetPlatform="{target}"/></Metadata></PackageManifest>').encode()
-    return zip_bytes({"extension/package.json": policy.canonical(manifest),
+    notices = {"extension/THIRD_PARTY_NOTICES.txt": archives.native_notices.NOTICES.read_bytes()} if (
+        int(version.partition(".")[0]) >= 3) else {}
+    return zip_bytes({**notices, "extension/package.json": policy.canonical(manifest),
         "extension.vsixmanifest": xml, "extension/out/extension.js": b"shipped JavaScript",
         archives.AGENTS[target]: b"collector-" + target.encode()})
 
@@ -117,6 +119,8 @@ class FixtureAPI(GitHub):
     def gate_files(self, gate):
         if gate.startswith("package-"):
             names = json.loads((policy.ROOT / "scripts/verification/extension-case-baseline.json").read_text())["required"]
+            if int(self.source["version"].partition(".")[0]) >= 3:
+                names = sorted(set(names) | load_tool("release.native_tests").STARTUP_CASES)
             xml = ElementTree.Element("testsuite")
             for name in names:
                 ElementTree.SubElement(xml, "testcase", name=name)
@@ -125,9 +129,14 @@ class FixtureAPI(GitHub):
                 "cases": [{"identity": case, "outcome": "passed", "skipped": False, "todo": False} for case in identities],
                 "summaries": [{"success": True, "counts": {"tests": len(names), "passed": len(names),
                     "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "suites": 0}}]}
-            files = {"package.vsix": package_bytes(gate.removeprefix("package-"), self.source["version"]),
-                "extension-tests.xml": ElementTree.tostring(xml), "extension-inventory.json": policy.canonical(inventory),
-                "collector-parallel.json": policy.canonical(collector_proof(gate.removeprefix("package-")))}
+            target = gate.removeprefix("package-")
+            files = {"package.vsix": package_bytes(target, self.source["version"]),
+                "extension-tests.xml": ElementTree.tostring(xml), "extension-inventory.json": policy.canonical(inventory)}
+            if int(self.source["version"].split(".")[0]) >= 3:
+                from native_release_fixture import platform_evidence
+                files.update(platform_evidence(files["package.vsix"], target, self.source))
+                return files
+            files["collector-parallel.json"] = policy.canonical(collector_proof(target))
             if gate == "package-darwin-arm64":
                 files.update(runtime_evidence("macos-package"))
             return files

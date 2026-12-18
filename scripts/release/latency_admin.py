@@ -18,7 +18,9 @@ def frozen_source(root, journal):
         return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
     require(git("symbolic-ref", "--short", "HEAD") == "main", "D4 binding requires retained main")
     sha = git_sha(git("rev-parse", "HEAD"))
-    git("ls-files", "--error-unmatch", "--", *contract_files(root))
+    files = contract_files(root)
+    for start in range(0, len(files), 100):
+        git("ls-files", "--error-unmatch", "--", *files[start:start + 100])
     git("diff", "--exit-code", "HEAD")
     repo = journal.api.json(journal.api.prefix)
     require(repo["id"] == journal.config["repository_id"] and repo["full_name"] == REPOSITORY,

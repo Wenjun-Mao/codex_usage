@@ -1,0 +1,387 @@
+{
+  "summary": {
+    "data": {
+      "categories": [
+        {
+          "api_cost_usd": 0.004365,
+          "api_unpriced_tokens": 100,
+          "category": "Total",
+          "credit_unpriced_tokens": 100,
+          "estimated_standard_credits": 0.109,
+          "tokens": 3100
+        },
+        {
+          "api_cost_usd": 0.004164999999999999,
+          "api_unpriced_tokens": 80,
+          "category": "Input subtotal",
+          "credit_unpriced_tokens": 80,
+          "estimated_standard_credits": 0.10400000000000001,
+          "tokens": 3060
+        },
+        {
+          "api_cost_usd": 0.0002,
+          "api_unpriced_tokens": 20,
+          "category": "Cached input",
+          "credit_unpriced_tokens": 20,
+          "estimated_standard_credits": 0.005,
+          "tokens": 1020
+        },
+        {
+          "api_cost_usd": 0.00394,
+          "api_unpriced_tokens": 50,
+          "category": "Regular input",
+          "credit_unpriced_tokens": 50,
+          "estimated_standard_credits": 0.0985,
+          "tokens": 2020
+        },
+        {
+          "api_cost_usd": 0.000025,
+          "api_unpriced_tokens": 10,
+          "category": "Cache write (reported)",
+          "credit_unpriced_tokens": 10,
+          "estimated_standard_credits": 0.0005,
+          "tokens": 20
+        },
+        {
+          "api_cost_usd": 0.0002,
+          "api_unpriced_tokens": 20,
+          "category": "Output",
+          "credit_unpriced_tokens": 20,
+          "estimated_standard_credits": 0.005,
+          "tokens": 40
+        }
+      ],
+      "economics": {
+        "coverage": {
+          "measured_responses": 3,
+          "measured_tokens": 3100,
+          "total_responses": 3,
+          "total_tokens": 3100
+        },
+        "metrics": {
+          "average_cost_per_response": 0.0021825,
+          "average_cost_per_turn": 0.0021825,
+          "median_cost_per_turn": 0.0021825,
+          "priced_response_cost_usd": 0.004365,
+          "priced_response_count": 2,
+          "priced_turn_cost_usd": 0.004365,
+          "priced_turn_count": 2,
+          "response_count": 3,
+          "token_count": 3100,
+          "turn_count": 3
+        }
+      },
+      "image_coverage": {
+        "artifacts_total": 0,
+        "complete": false,
+        "tasks_completed": 0,
+        "tasks_total": 0,
+        "tasks_unavailable": 0
+      },
+      "image_groups": {
+        "models": [
+          {
+            "label": "GPT Image 2",
+            "summary": {
+              "api_usd": {
+                "credit_equivalent_operation_count": 0,
+                "estimated_high": 0,
+                "estimated_low": 0,
+                "estimated_operation_count": 0,
+                "exact_amount": 0.01566,
+                "exact_operation_count": 1,
+                "unpriced_operation_count": 0
+              },
+              "attempted_count": 0,
+              "credits": {
+                "credit_equivalent_operation_count": 0,
+                "estimated_high": 0,
+                "estimated_low": 0,
+                "estimated_operation_count": 0,
+                "exact_amount": 0.3915,
+                "exact_operation_count": 1,
+                "unpriced_operation_count": 0
+              },
+              "edit_reference_count": 0,
+              "failed_count": 0,
+              "generate_count": 1,
+              "operation_count": 1,
+              "output_count": 1,
+              "succeeded_count": 1,
+              "unknown_kind_count": 0
+            }
+          }
+        ],
+        "models_truncated": false,
+        "projects": [
+          {
+          "project_id": "<issued>",
+            "summary": {
+              "api_usd": {
+                "credit_equivalent_operation_count": 0,
+                "estimated_high": 0,
+                "estimated_low": 0,
+                "estimated_operation_count": 0,
+                "exact_amount": 0.01566,
+                "exact_operation_count": 1,
+                "unpriced_operation_count": 0
+              },
+              "attempted_count": 0,
+              "credits": {
+                "credit_equivalent_operation_count": 0,
+                "estimated_high": 0,
+                "estimated_low": 0,
+                "estimated_operation_count": 0,
+                "exact_amount": 0.3915,
+                "exact_operation_count": 1,
+                "unpriced_operation_count": 0
+              },
+              "edit_reference_count": 0,
+              "failed_count": 0,
+              "generate_count": 1,
+              "operation_count": 1,
+              "output_count": 1,
+              "succeeded_count": 1,
+              "unknown_kind_count": 0
+            }
+          }
+        ],
+        "projects_truncated": false
+      },
+      "images": {
+        "api_usd": {
+          "credit_equivalent_operation_count": 0,
+          "estimated_high": 0,
+          "estimated_low": 0,
+          "estimated_operation_count": 0,
+          "exact_amount": 0.01566,
+          "exact_operation_count": 1,
+          "unpriced_operation_count": 0
+        },
+        "attempted_count": 0,
+        "credits": {
+          "credit_equivalent_operation_count": 0,
+          "estimated_high": 0,
+          "estimated_low": 0,
+          "estimated_operation_count": 0,
+          "exact_amount": 0.3915,
+          "exact_operation_count": 1,
+          "unpriced_operation_count": 0
+        },
+        "edit_reference_count": 0,
+        "failed_count": 0,
+        "generate_count": 1,
+        "operation_count": 1,
+        "output_count": 1,
+        "succeeded_count": 1,
+        "unknown_kind_count": 0
+      },
+      "language": {
+        "api_cost": {
+          "cache_write_input_usd": 0.000025,
+          "cached_input_usd": 0.0002,
+          "ordinary_input_usd": 0.00394,
+          "output_usd": 0.0002,
+          "total_usd": 0.004365,
+          "uncached_input_usd": 0.003965,
+          "unpriced_cache_write_input_tokens": 10,
+          "unpriced_cached_input_tokens": 20,
+          "unpriced_ordinary_input_tokens": 50,
+          "unpriced_output_tokens": 20,
+          "unpriced_tokens": 100
+        },
+        "estimated_standard_credits": {
+          "cache_write_input_credits": 0.0005,
+          "cached_input_credits": 0.005,
+          "ordinary_input_credits": 0.0985,
+          "output_credits": 0.005,
+          "total_credits": 0.109,
+          "uncached_input_credits": 0.099,
+          "unpriced_cache_write_input_tokens": 10,
+          "unpriced_cached_input_tokens": 20,
+          "unpriced_ordinary_input_tokens": 50,
+          "unpriced_output_tokens": 20,
+          "unpriced_tokens": 100
+        },
+        "responses": 3,
+        "usage": {
+          "cache_write_input_tokens": 20,
+          "cached_input_tokens": 1020,
+          "input_tokens": 3060,
+          "ordinary_input_tokens": 2020,
+          "output_tokens": 40,
+          "reasoning_output_tokens": 23,
+          "total_tokens": 3100,
+          "uncached_input_tokens": 2040
+        }
+      },
+      "roles": [
+        {
+          "responses": 2,
+          "role": "Root",
+          "usage": {
+            "cache_write_input_tokens": 10,
+            "cached_input_tokens": 1000,
+            "input_tokens": 2980,
+            "ordinary_input_tokens": 1970,
+            "output_tokens": 20,
+            "reasoning_output_tokens": 13,
+            "total_tokens": 3000,
+            "uncached_input_tokens": 1980
+          }
+        },
+        {
+          "responses": 1,
+          "role": "Subagent",
+          "usage": {
+            "cache_write_input_tokens": 10,
+            "cached_input_tokens": 20,
+            "input_tokens": 80,
+            "ordinary_input_tokens": 50,
+            "output_tokens": 20,
+            "reasoning_output_tokens": 10,
+            "total_tokens": 100,
+            "uncached_input_tokens": 60
+          }
+        }
+      ],
+      "row_counts": {
+        "agent": 3,
+        "day": 2,
+        "hour": 3,
+        "model": 2,
+        "project": 2
+      }
+    },
+    "price_basis": "effective-dated API equivalent; estimated Standard credits; images separate",
+    "pricing_revision": "2026-12-11:accounting:6462b8628537acd616e08682c24b25830070cd05c0330f30a0e9a215f30de6df",
+    "resolved_range": {
+      "end_date": null,
+      "start_date": null
+    },
+    "schema_version": 1,
+    "scope": {
+      "end_date": null,
+      "period": "all",
+      "project_ids": [],
+      "start_date": null
+    },
+    "status": {
+      "coverage": {
+        "captured_bytes": 99,
+        "captured_sources": 1,
+        "complete": true,
+        "fraction": 1,
+        "history_gap_sources": 0,
+        "pending_bytes": 0,
+        "pending_files": 0,
+        "stale_sources": 0,
+        "total_bytes": 99,
+        "total_sources": 1
+      },
+      "image_backfill": {
+        "artifacts_total": 0,
+        "complete": false,
+        "pending_tasks": 0,
+        "status": "pending",
+        "tasks_completed": 0,
+        "tasks_total": 0,
+        "tasks_unavailable": 0
+      },
+      "last_capture_at": "2026-10-06T16:30:01Z",
+      "last_capture_outcome": "failed",
+      "ledger_revision": 1
+    },
+    "timezone": "America/Toronto"
+  },
+  "allowance": {
+    "buckets": [
+      {
+        "duration_minutes": 300,
+        "limit_id": "codex",
+        "plan": "pro",
+        "resets_at": 1791313200,
+        "slot": "primary",
+        "timestamp": "2026-10-06T16:30:00Z",
+        "used_percent": 12.5
+      }
+    ],
+    "credits": {
+      "balance": "123.45",
+      "freshness": "stale",
+      "has_credits": 1,
+      "observed_at": "2026-10-06T16:30:00Z",
+      "unlimited": 0
+    },
+    "headline": null,
+    "headline_previous": false,
+    "history": [],
+    "history_truncated": false,
+    "last_observed_at": "2026-10-06T16:30:00Z",
+    "paces": [
+      {
+        "anchor": 1791304200,
+        "cost": null,
+        "coverage_complete": true,
+        "duration_minutes": 300,
+        "exhaustion": null,
+        "limit_id": "codex",
+        "method": "direct meter",
+        "name": "Recent",
+        "observations": 1,
+        "rate": null,
+        "reason": "no compatible priced reference; direct meter: too few observations",
+        "reference": null,
+        "reset": 1791313200,
+        "reset_balance": null,
+        "span_seconds": 0,
+        "state": "awaiting",
+        "unpriced_tokens": 0,
+        "used": 12.5
+      },
+      {
+        "anchor": 1791304200,
+        "cost": null,
+        "coverage_complete": true,
+        "duration_minutes": 300,
+        "exhaustion": null,
+        "limit_id": "codex",
+        "method": "direct meter",
+        "name": "Daily",
+        "observations": 1,
+        "rate": null,
+        "reason": "no compatible priced reference; direct meter: too few observations",
+        "reference": null,
+        "reset": 1791313200,
+        "reset_balance": null,
+        "span_seconds": 0,
+        "state": "awaiting",
+        "unpriced_tokens": 0,
+        "used": 12.5
+      },
+      {
+        "anchor": 1791304200,
+        "cost": null,
+        "coverage_complete": true,
+        "duration_minutes": 300,
+        "exhaustion": null,
+        "limit_id": "codex",
+        "method": "direct meter",
+        "name": "Cycle",
+        "observations": 1,
+        "rate": null,
+        "reason": "no compatible priced reference; direct meter: too few observations",
+        "reference": null,
+        "reset": 1791313200,
+        "reset_balance": null,
+        "span_seconds": 0,
+        "state": "awaiting",
+        "unpriced_tokens": 0,
+        "used": 12.5
+      }
+    ],
+    "plan": "pro",
+    "probe_status": "stale",
+    "scope": "account-wide"
+  }
+}

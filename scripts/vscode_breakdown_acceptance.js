@@ -41,6 +41,14 @@ exports.run = async function () {
     assert(extension && extension.extensionPath === path.join(root, "extension"));
     await extension.activate();
     const { AgentClient } = require(path.join(root, "extension", "out", "agentClient.js"));
+    // Activation registers commands immediately, even while the native agent
+    // is preparing its first ledger. Do not retry authentication failures.
+    const settledBy = Date.now() + 30000;
+    const descriptor = path.join(process.env.CODEX_HOME, ".codex-usage", "agent.json");
+    while (!fs.existsSync(descriptor)) {
+      assert(Date.now() < settledBy, "synthetic collector did not publish its descriptor");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     const client = await AgentClient.discover();
     const get = AgentClient.prototype.get;
     const reports = [];
@@ -59,7 +67,6 @@ exports.run = async function () {
       return result;
     };
     restoreClient = () => { AgentClient.prototype.get = get; };
-    const settledBy = Date.now() + 30000;
     while ((await client.get("/v1/status")).capture_running) {
       assert(Date.now() < settledBy, "synthetic startup capture did not settle");
       await new Promise(resolve => setTimeout(resolve, 100));

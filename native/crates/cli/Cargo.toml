@@ -1,0 +1,32 @@
+[package]
+name = "usage-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+usage-profile.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+walkdir.workspace = true
+clap.workspace = true
+csv.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+usage-query.workspace = true
+usage-storage.workspace = true
+usage-ingest.workspace = true
+usage-account.workspace = true
+usage-ledger.workspace = true
+usage-dashboard.workspace = true
+usage-view.workspace = true
+usage-signals.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

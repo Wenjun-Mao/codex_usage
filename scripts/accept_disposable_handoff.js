@@ -50,14 +50,22 @@ function registration(executable) {
       `runner already has Scheduled Task ${TASK}`);
     const script = `$ErrorActionPreference = 'Stop'; ` +
       `$action = New-ScheduledTaskAction -Execute $env:CODEX_USAGE_FIXTURE_AGENT -Argument '--background'; ` +
-      `$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddDays(2); ` +
-      `Register-ScheduledTask -TaskName '${TASK}' -Action $action -Trigger $trigger ` +
+      `$settings = New-ScheduledTaskSettingsSet -Disable -DisallowDemandStart; ` +
+      `Register-ScheduledTask -TaskName '${TASK}' -Action $action -Settings $settings ` +
       `-Description '${DESCRIPTION}' | Out-Null`;
     requireSuccess(run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
       env: { ...process.env, CODEX_USAGE_FIXTURE_AGENT: executable },
     }), "register disposable Scheduled Task");
     return {
       present: () => run("schtasks.exe", ["/Query", "/TN", TASK]).status === 0,
+      verifyInert() {
+        const check = `$ErrorActionPreference = 'Stop'; ` +
+          `$task = Get-ScheduledTask -TaskName '${TASK}' -TaskPath '\\'; ` +
+          `if ($task.Triggers.Count -ne 0 -or $task.Settings.Enabled -ne $false ` +
+          `-or $task.Settings.AllowDemandStart -ne $false) { throw 'Expected an inert handoff task' }`;
+        requireSuccess(run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", check]),
+          "verify disposable Scheduled Task is inert");
+      },
       cleanup: () => run("schtasks.exe", ["/Delete", "/TN", TASK, "/F"]),
     };
   }
@@ -83,6 +91,7 @@ async function main() {
     process.platform === "darwin" ? "codex-usage-agent" : "codex-usage-agent.exe");
   assert.ok(fs.existsSync(executable), `missing packaged collector: ${executable}`);
   const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "codex-usage-handoff-"));
+  process.env.CODEX_CLI_PATH = path.join(root, "absent-codex-cli");
   const home = path.join(root, "codex-home");
   const settingsFile = path.join(root, "settings.json");
   writeSession(home, "first", 100);
@@ -96,6 +105,7 @@ async function main() {
   let failure;
   try {
     owned = await supervisor.acquire();
+    assert.ok(supervisor.managedClient?.isSameAgent(owned), "expected a VS Code-owned collector");
     console.log(JSON.stringify({ phase: "acquired", platform: process.platform,
       parent_pid: process.pid, collector_pid: owned.processId,
       collector_owner: owned.processOwner,
@@ -110,6 +120,7 @@ async function main() {
 
     service = registration(executable);
     assert.equal(service.present(), true);
+    service.verifyInert?.();
     const status = await supervisor.legacyServiceStatus();
     assert.equal(status.supported, true);
     assert.equal(status.installed, true);
@@ -137,7 +148,7 @@ async function main() {
     try {
       if (service?.present()) service.cleanup();
       const stopped = await supervisor.stopManagedAgent();
-      if (!stopped && owned) await owned.post("/v1/shutdown");
+      if (owned) assert.equal(stopped, true, "collector ownership changed during cleanup");
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     } catch (cleanupError) {
       if (!failure) throw cleanupError;

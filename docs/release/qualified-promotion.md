@@ -27,15 +27,30 @@ Review the diff, run local focused checks then complete Python/extension tests,
 Ruff, monetary parity/work checks and all visual/native/package gates. Use only
 synthetic data and disposable profiles with in-memory secret storage.
 
-A future release needs a separately approved new version in Python/extension
-metadata, both lockfiles, changelogs and the independent release-history registry.
+A future release needs a separately approved new version in Python, VS Code
+and Rust metadata, lockfiles, changelogs and the independent release-history registry.
 Do not reuse, move or overwrite the published `v2.12.2` tag/version. Source or
 qualification-contract changes require fresh qualification of the exact new SHA.
 Only authorized, scoped commits/pushes may establish that candidate on `main`.
 
 ## Nonpublishing Qualification
 
+### Native 3.x Packages
+
+Follow the [Rust qualification steps](../../native/qualification/release.md).
+Both native builds require the pinned toolchain, Cargo lockfile, reviewed
+notices, production-only admission tests, released-writer recovery proof and
+packaged collector and WAL checks. Windows must also provide two successful
+editor journeys with the matching VSIX and embedded agent. Keep the
+separate frozen-package macOS editor proof. Python remains a reference
+and test driver. Only Linux core consumes a Python preparation receipt in
+3.x. A 2.x runtime artifact is not a substitute for either Rust build.
+
 ### Qualification Runtime Reuse
+
+The dual-platform pilot below documents the 2.x contract. For 3.x, do
+not enable a macOS Python runtime pin; the Linux core job uses the same
+clean-build or independently verified restore policy.
 
 Both Linux runtime jobs provision the development headers for libffi, bzip2
 and zlib before compiling CPython. The installed package versions participate
@@ -244,8 +259,8 @@ Record the actual run ID, source SHA and successful current attempt. Check early
 metadata; complete core/accounting; both platform packages; screenshot/allowance,
 speed, breakdown, overlay and hover suites; frozen hosted proof; and native macOS.
 An overall green run without the complete expected gate/case inventories is not
-proof. Native Windows UI remains an explicit coverage gap; Windows packaging,
-collector smoke/archive/handoff checks remain required.
+proof. In 3.x verify the Windows desktop evidence inside its platform proof,
+including launch, Capture, restart, ledger guards, WAL and cleanup.
 
 Producer payload and receipt uploads have unique run/attempt names, immutable IDs
 and digests, with original-job markers. Failed-job reruns may reuse earlier

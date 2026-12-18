@@ -1,0 +1,29 @@
+    .token-accounting { margin-top: 12px; }
+    .token-accounting > summary, .project-economics-project > summary, .project-economics-secondary > summary { cursor: pointer; color: var(--text); font-weight: 650; }
+    .token-accounting-help { max-width: 760px; margin: 8px 0 0; }
+    .project-economics { display: grid; gap: 12px; min-width: 0; }
+    .project-economics-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .project-economics-heading h2 { margin-bottom: 4px; }.project-economics-heading p { max-width: 760px; margin: 0; }
+    .project-economics-source, .project-economics-small-sample { display: inline-block; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 650; line-height: 1.2; padding: 3px 7px; white-space: nowrap; }
+    .project-economics-small-sample { border-color: var(--highlight); color: var(--highlight); margin-left: 7px; vertical-align: middle; }
+    .project-economics-benchmark { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-width: 0; }
+    .project-economics-benchmark-heading { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }.project-economics-benchmark-heading > span { color: var(--muted); }
+    .project-economics-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; }.project-economics-metrics > div { min-width: 0; }
+    .project-economics-metrics dt, .project-economics-metrics span { color: var(--muted); font-size: 11px; }.project-economics-metrics dd { margin: 2px 0; font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 650; overflow-wrap: anywhere; }.project-economics-metrics span { display: block; line-height: 1.3; }
+    .project-economics-projects { display: grid; gap: 6px; min-width: 0; }.project-economics-project { border: 1px solid var(--border); border-radius: 7px; background: var(--surface); padding: 0 10px; min-width: 0; }.project-economics-project[open] { padding-bottom: 10px; }
+    .project-economics-project > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 42px; }.project-economics-project-summary { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }.project-economics-project-body { padding: 2px 0 0; min-width: 0; }
+    .project-economics-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+    .project-economics-models { margin: 8px 0 0; min-width: 1030px; table-layout: fixed; }
+    .project-economics-models th:first-child, .project-economics-models td:first-child { width: 190px; }
+    .project-economics-models th:nth-child(2), .project-economics-models td:nth-child(2) { width: 220px; }
+    .project-economics-models th:nth-child(3), .project-economics-models td:nth-child(3) { width: 190px; }
+    .project-economics-models th:nth-child(4), .project-economics-models td:nth-child(4) { width: 145px; }
+    .project-economics-models th:nth-child(5), .project-economics-models td:nth-child(5) { width: 145px; }
+    .project-economics-models th:nth-child(6), .project-economics-models td:nth-child(6) { width: 140px; }
+    .project-economics-models thead th:first-child, .project-economics-models tbody th[scope="row"] { position: sticky; left: 0; box-shadow: 1px 0 0 var(--border); }
+    .project-economics-models thead th:first-child { z-index: 2; background: var(--surface-soft); }
+    .project-economics-models tbody th[scope="row"] { z-index: 1; background: var(--surface); color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+    .project-economics-models th[scope="col"] { white-space: nowrap; }.project-economics-models .num { white-space: nowrap; }
+    .project-economics-secondary { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }.project-economics-secondary > summary:focus-visible, .project-economics-project > summary:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 3px; }
+    .project-economics-secondary-help { margin: 7px 0; max-width: 900px; }.project-economics-legacy { min-width: 1120px; font-size: 12px; }.project-economics-legacy .num { white-space: nowrap; }.project-economics-exact { display: block; color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 2px; }
+    @media (max-width: 720px) { .project-economics-heading, .project-economics-project > summary { align-items: flex-start; flex-direction: column; gap: 4px; padding: 9px 0; }.project-economics-project > summary { min-height: 0; }.project-economics-project-summary { text-align: left; }.project-economics-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

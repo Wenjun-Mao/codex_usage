@@ -1,0 +1,39 @@
+[package]
+name = "usage-agent"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+usage-profile.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+libc.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+httparse.workspace = true
+url.workspace = true
+base64.workspace = true
+signal-hook.workspace = true
+fs2.workspace = true
+usage-ledger.workspace = true
+tempfile.workspace = true
+notify = "8"
+mio = { version = "1", features = ["os-poll", "net"] }
+subtle = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+
+[target.'cfg(windows)'.dependencies]
+dunce = "1"
+roxmltree = "0.21"
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+plist = "1"
+roxmltree = "0.21"

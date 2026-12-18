@@ -44,10 +44,13 @@ def smoke_environment(root, home):
     return environment
 
 
-def verify_synthetic_probe(root):
+def verify_synthetic_probe(root, *, expected_runs=None):
     path = Path(root)/'synthetic-rpc-methods.jsonl'
     methods = [json.loads(line) for line in path.read_text().splitlines()]
-    allowed = {'initialize', 'account/read', 'account/rateLimits/read', 'account/usage/read'}
+    sequence = ['initialize', 'account/read', 'account/rateLimits/read', 'account/usage/read']
+    allowed = set(sequence)
     assert methods and all(type(method) is str and method in allowed for method in methods)
     assert set(methods) == allowed, 'Packaged collector did not complete its synthetic-only probe'
+    if expected_runs is not None and methods != sequence * expected_runs:
+        raise RuntimeError('Incomplete, unexpected or reordered synthetic collector probe')
     return {'synthetic_probe': True, 'method_names': sorted(set(methods))}

@@ -18,6 +18,11 @@ HELPER = HELPER_PATH.read_text()
 def test_both_entrypoints_initialize_before_touching_old_outputs(filename):
     source = (ROOT / "scripts" / filename).read_text()
     assert '. (Join-Path $PSScriptRoot "windows-build-toolchain.ps1")' in source
+    if filename.startswith("build-agent-"):
+        assert source.index("Import-WindowsX64Toolchain") < source.index("build_native_agent.py")
+        assert "Restore-WindowsBuildEnvironment $snapshot" in source
+        assert "Remove-Item" not in source and "New-Item" not in source
+        return
     prepare = source.index("Initialize-WindowsSqliteRuntime -RepoRoot $repoRoot")
     assert prepare < source.index("Remove-Item")
     assert prepare < source.index("New-Item")
@@ -100,9 +105,13 @@ def test_native_preflight_is_required_before_preparation_or_output_deletion(file
     source = (ROOT / "scripts" / filename).read_text()
     invoke = '& (Join-Path $PSScriptRoot "test-windows-build-toolchain.ps1")'
     start = source.index(invoke)
-    end = source.index("Initialize-WindowsSqliteRuntime -RepoRoot")
-    assert start < end < source.index("Remove-Item")
-    assert end < source.index("New-Item")
+    if filename.startswith("build-agent-"):
+        end = source.index("Import-WindowsX64Toolchain")
+        assert start < end < source.index("uv run --locked")
+    else:
+        end = source.index("Initialize-WindowsSqliteRuntime -RepoRoot")
+        assert start < end < source.index("Remove-Item")
+        assert end < source.index("New-Item")
     assert 'if ($LASTEXITCODE -ne 0) { throw "Windows toolchain preflight failed" }' in source[start:end]
     assert '. (Join-Path $PSScriptRoot "test-windows-build-toolchain.ps1")' not in source
 

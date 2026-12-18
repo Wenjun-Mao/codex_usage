@@ -138,6 +138,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The migration oracle reads the exact released Python tree from Git.
+          fetch-depth: 0
       - uses: ./.github/actions/qualification-tools
       - name: Install locked companion dependencies
         working-directory: extensions/vscode
@@ -148,21 +151,22 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: npm run test:qualification -- "../../output/qualification/package-$TARGET/extension-tests.xml"
-      - name: Restore or build pinned macOS package runtime
-        if: matrix.target == 'darwin-arm64'
+      - name: Verify locked Rust workspace and production admission
         shell: bash
         env:
-          CODEX_USAGE_RUNTIME_ARTIFACT_PIN: ${{ vars[inputs.runtime_pilot && 'QUALIFICATION_RUNTIME_PILOT_MACOS' || 'QUALIFICATION_RUNTIME_MACOS'] }}
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          python -B scripts/qualification_runtime.py prepare --target macos-package
-          --output output/qualification/package-darwin-arm64/runtime-preparation.json
+          TARGET: ${{ matrix.target }}
+          RUSTUP_TOOLCHAIN: '1.98.0'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
+          cargo fmt --manifest-path native/Cargo.toml --all -- --check
+          node --test native/packaging/executable.test.cjs
+          uv run --locked python scripts/qualify_rust.py "$TARGET"
       - name: Build matching collector and VSIX
         working-directory: extensions/vscode
         shell: bash
         env:
           PACKAGE_SCRIPT: ${{ matrix.script }}
-          CODEX_USAGE_QUALIFICATION_RUNTIME: ${{ matrix.target == 'darwin-arm64' && '1' || '' }}
+          RUSTUP_TOOLCHAIN: '1.98.0'
         run: npm run "$PACKAGE_SCRIPT"
       - name: Verify archive and disposable legacy handoff
         shell: bash
@@ -171,6 +175,21 @@ jobs:
         run: |
           uv run python scripts/verify-vsix-archive.py "output/releases/codex-usage-companion-$TARGET.vsix" "$TARGET"
           node scripts/accept_disposable_handoff.js
+      - name: Compare the Mac collector reports, commands and CSV with the reference
+        if: matrix.target == 'darwin-arm64'
+        run: |
+          node --test native/qualification/report/compare.test.mjs
+          node native/qualification/report/audit.mjs --packaged
+      - name: Windows desktop launch, capture and restart on the shipped VSIX
+        if: matrix.target == 'win32-x64'
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          python -B -m unittest discover -s native/qualification/windows/desktop -p test_desktop.py
+          node --test native/qualification/windows/desktop/controls.test.cjs
+          python -IBS native/qualification/windows/desktop/run.py --hosted \
+            --vsix output/releases/codex-usage-companion-win32-x64.vsix \
+            --output output/qualification/package-win32-x64/windows-desktop.json
       - name: Prepare platform proof
         shell: bash
         env:

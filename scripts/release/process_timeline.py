@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from .policy import GATES, JOBS, ROOT, TARGETS, fingerprint, require
-from .runtime_proof import RUNTIME_TARGETS
+from .runtime_proof import runtime_targets
 
 
 WORKFLOWS = ("qualification", "dry-run", "promotion")
@@ -122,6 +122,7 @@ def _qualification(directory, candidate, workflow, timing):
     jobs = {row["job"]: row for row in rows if row.get("job") in JOBS.values()}
     runtime = _read(directory, "inspection/runtime-timing.json", optional_clock=True)
     pair = runtime.get("runtime_preparation", {})
+    targets = runtime_targets(candidate["version"])
     if runtime:
         qualified = _read(directory, "inspection/qualified.json")
         manifest = qualified.get("manifest", {})
@@ -133,9 +134,9 @@ def _qualification(directory, candidate, workflow, timing):
             and qualified.get("manifest_sha256") == fingerprint(manifest)
             and qualified.get("source") == manifest.get("source")
             and all(qualified["source"].get(k) == v for k, v in candidate.items())
-            and set(pair) == set(RUNTIME_TARGETS.values()), "Mismatched runtime inspection")
+            and set(pair) == set(targets.values()), "Mismatched runtime inspection")
     runtimes = {}
-    for gate, target in RUNTIME_TARGETS.items():
+    for gate, target in targets.items():
         steps = jobs.get(JOBS[gate], {}).get("steps", [])
         intervals = [s.get("seconds") for s in steps if s.get("name") == RUNTIME_STEPS[gate]]
         entry = pair.get(target, {})

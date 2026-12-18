@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -21,9 +21,28 @@ from collector_smoke_environment import smoke_environment, verify_synthetic_prob
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", type=Path, required=True)
+    parser.add_argument("--native", action="store_true", help="Use the Rust VS Code collector contract")
+    parser.add_argument("--native-evidence", type=Path)
     parser.add_argument("--parallel-evidence", type=Path)
     parser.add_argument("--wal-evidence", type=Path)
     args = parser.parse_args()
+    if args.native:
+        if args.parallel_evidence is not None:
+            parser.error("--parallel-evidence is only for the legacy collector")
+        paths = [p.resolve() for p in (args.native_evidence, args.wal_evidence) if p is not None]
+        if len(paths) != len(set(paths)) or args.executable.resolve() in paths:
+            parser.error("collector, native evidence and WAL evidence paths must be distinct")
+        from codex_usage.parallel_audit import atomic_write
+        from packaged_native_smoke import run_acceptance as native_acceptance
+        from release.policy import canonical
+        proof, wal = native_acceptance(args.executable)
+        for path, value in ((args.native_evidence, proof), (args.wal_evidence, wal)):
+            if path is not None:
+                atomic_write(path, canonical(value).decode("utf-8"))
+            print(json.dumps(value), flush=True)
+        return 0
+    if args.native_evidence is not None:
+        parser.error("--native-evidence requires --native")
     from packaged_agent_parallel_smoke import run_acceptance
     parallel = run_acceptance(args.executable)
     if args.parallel_evidence is not None:
@@ -36,8 +55,17 @@ def main() -> int:
         from codex_usage.parallel_audit import atomic_write
         atomic_write(args.wal_evidence, json.dumps(wal, indent=2)+"\n")
     print(json.dumps(wal), flush=True)
+    print(json.dumps(_profile_smoke(args.executable)))
+    return 0
+
+
+def _profile_smoke(executable, *, native=False):
+    if native:
+        from collector_smoke_native import native_environment as make_env, running, verify_migration
+    else:
+        make_env, running = smoke_environment, _legacy_running
     with tempfile.TemporaryDirectory(prefix="codex-usage-agent-smoke-") as raw:
-        root = Path(raw)
+        root = Path(raw).resolve()
         home = root / ".codex"
         sessions = home / "sessions" / "2026" / "09" / "02"
         sessions.mkdir(parents=True)
@@ -66,16 +94,7 @@ def main() -> int:
             ),
             encoding="utf-8",
         )
-        process = subprocess.Popen(
-            [str(args.executable), "--background", "--settings-file", str(settings)],
-            env=smoke_environment(root, home), cwd=root,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        descriptor: dict[str, object] | None = None
-        try:
-            descriptor = _wait_for_descriptor(home / ".codex-usage" / "agent.json")
+        with running([str(executable)], settings, home, root, make_env(root, home)) as (_, descriptor):
             health = _request(descriptor, "GET", "/v1/health")
             if not health.get("ok"):
                 raise RuntimeError(f"unhealthy packaged agent: {health}")
@@ -97,36 +116,53 @@ def main() -> int:
             report = _request(descriptor, "GET", "/v1/report?range=all&theme=night")
             if "Codex Usage Report" not in str(report.get("html", "")):
                 raise RuntimeError("packaged ledger report was not rendered")
-            _verify_packaged_speed(descriptor, speed_db, speed_baseline, report)
+            _verify_packaged_speed(descriptor, speed_db, speed_baseline, report, native=native)
             _request(descriptor, "GET", "/v1/storage/snapshot")
             _request(descriptor, "GET", "/v1/agent-activity?range=all")
             changed = _request(descriptor, "POST", "/v1/settings", {
                 "theme": "day", "transfer_folder": str(root / "replacement")})
             assert changed["theme"] == "day" and changed["transfer_folder"] == str(transfer)
             assert json.loads(settings.read_text())["transfer_folder"] == str(transfer)
-        finally:
-            if process.poll() is None:
-                try:
-                    if descriptor is not None:
-                        _request(descriptor, "POST", "/v1/shutdown", {})
-                    else:
-                        process.terminate()
-                except (OSError, RuntimeError):
-                    process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=10)
-        if process.returncode not in {0, None}:
-            stderr = process.stderr.read() if process.stderr else ""
-            raise RuntimeError(f"packaged agent exited with {process.returncode}: {stderr}")
         changed_files = [path.name for path, digest in preserved.items()
                          if hashlib.sha256(path.read_bytes()).hexdigest() != digest]
         assert not changed_files, changed_files
-        print(json.dumps({"retired_transfer_routes": "rejected", "preserved_files": len(preserved),
-                          **verify_synthetic_probe(root)}))
-    return 0
+        probe = verify_synthetic_probe(root, expected_runs=3 if native else None)
+        result = {"retired_transfer_routes": "rejected", "preserved_files": len(preserved)}
+        if native:
+            return {**result, **verify_migration(speed_db, speed_baseline, capture, unchanged)}
+        return {**result, **probe}
+
+
+@contextmanager
+def _legacy_running(command, settings, home, root, environment):
+    process = subprocess.Popen(
+        [*command, "--background", "--settings-file", str(settings)],
+        env=environment, cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    descriptor: dict[str, object] | None = None
+    try:
+        descriptor = _wait_for_descriptor(home / ".codex-usage" / "agent.json")
+        yield None, descriptor
+    finally:
+        if process.poll() is None:
+            try:
+                if descriptor is not None:
+                    _request(descriptor, "POST", "/v1/shutdown", {})
+                else:
+                    process.terminate()
+            except (OSError, RuntimeError):
+                process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
+    if process.returncode not in {0, None}:
+        stderr = process.stderr.read() if process.stderr else ""
+        raise RuntimeError(f"packaged agent exited with {process.returncode}: {stderr}")
 
 
 def _preservation_fixtures(home, transfer, session, task_id):
@@ -174,7 +210,7 @@ def _verify_retired_transfer_routes(descriptor):
             raise RuntimeError("packaged collector did not reject a retired transfer route")
 
 
-def _verify_packaged_speed(descriptor, db, baseline, report):
+def _verify_packaged_speed(descriptor, db, baseline, report, *, native=False):
     status = _request(descriptor, "GET", "/v1/status")
     assert "observed-output-speed-v1" in status["capabilities"]
     assert status["speed"]["pending"] == 0
@@ -184,7 +220,12 @@ def _verify_packaged_speed(descriptor, db, baseline, report):
     hourly = _request(descriptor, "GET", "/v1/report?range=all&theme=night&speed_granularity=hourly")
     assert hourly["speed_navigation"]["granularity"] == "hourly"
     with closing(sqlite3.connect(db)) as connection:
-        assert connection.execute("select count(*), sum(total_tokens), sum(output_tokens) from ledger_usage_events").fetchone() == baseline
+        sql = "select count(*), sum(total_tokens), sum(output_tokens) from ledger_usage_events"
+        if native:
+            # A verified Rust replay retains superseded events. verify_migration
+            # independently checks those original rows against the backup.
+            sql += " join ledger_generations using(generation_id) where status='trusted'"
+        assert connection.execute(sql).fetchone() == baseline
         assert connection.execute("select count(*) from ledger_speed_facts where reason='' ").fetchone()[0] == 20
         schema = connection.execute("select value from ledger_meta where key='schema_version'").fetchone()[0]
         assert schema == str(LEDGER_SCHEMA_VERSION), (schema, LEDGER_SCHEMA_VERSION)
@@ -209,6 +250,8 @@ def _request(
     method: str,
     path: str,
     payload: dict[str, object] | None = None,
+    *,
+    expected_error: int | None = None,
 ) -> dict[str, object]:
     body = None if payload is None else json.dumps(payload).encode()
     request = Request(
@@ -222,13 +265,17 @@ def _request(
     )
     try:
         with urlopen(request, timeout=30) as response:  # noqa: S310 - fixed loopback.
+            if expected_error is not None:
+                raise RuntimeError(f"packaged agent did not return HTTP {expected_error}")
             decoded = json.loads(response.read())
     except HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(
-            f"packaged agent request {method} {path} failed with "
-            f"HTTP {error.code}: {detail}"
-        ) from error
+        if error.code != expected_error:
+            raise RuntimeError(
+                f"packaged agent request {method} {path.split('?')[0]} failed with "
+                f"HTTP {error.code}: {detail}"
+            ) from error
+        decoded = json.loads(detail)
     if not isinstance(decoded, dict):
         raise RuntimeError("packaged agent response was not an object")
     return decoded

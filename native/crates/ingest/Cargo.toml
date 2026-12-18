@@ -1,0 +1,32 @@
+[package]
+name = "usage-ingest"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dunce = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rusqlite.workspace = true
+chrono.workspace = true
+regex.workspace = true
+walkdir.workspace = true
+url.workspace = true
+usage-ledger.workspace = true
+usage-probe.workspace = true
+usage-signals.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+usage-profile.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }

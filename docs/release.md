@@ -7,6 +7,11 @@ Companion packages. Each VSIX contains exactly one matching, bundled Python
 collector. The extension does not require the former Tauri app, Python, `uv`,
 or a source checkout on the user's machine.
 
+The 3.0.0 candidate replaces the bundled collector with a Rust executable.
+See the [native release gates](../native/qualification/release.md) and
+[upgrade safeguards](../README.md#upgrading-from-2x). The published version
+above stays authoritative until both public downloads verify.
+
 ## 2.13.4 Theme Presentation
 
 On the representative warmed Night 30-day report, the first Day switch improved
@@ -439,7 +444,7 @@ npm run package:vsix:mac  # macOS Apple Silicon
 # npm run package:vsix:win  # Windows x64
 ```
 
-The package command builds and smoke-tests the PyInstaller collector, then
+The package command builds and smoke-tests the platform Rust collector, then
 checks the extension payload. Audit the produced archive as well:
 
 ```bash
@@ -448,7 +453,7 @@ uv run python scripts/verify-vsix-archive.py output/releases/codex-usage-compani
 ```
 
 The archive must contain the matching executable, `extension/package.json`, and
-`extension/out/extension.js`, with no second collector or Tauri files. Confirm a
+`extension/out/extension.js`, with reviewed third-party notices and no second collector or Tauri files. Confirm a
 clean VSIX install can choose `CODEX_HOME`, capture, render Usage and Task
 Storage and export Agent Activity without former native app files. Verify retired
 Task Transfer commands/routes are absent and existing chats, transfer files,
