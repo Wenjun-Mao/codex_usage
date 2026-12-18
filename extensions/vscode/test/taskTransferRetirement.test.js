@@ -15,7 +15,8 @@ test("retired transfer commands are absent from activation, contributions and co
   assert.ok(!manifest.keywords.includes("task-transfer"));
   const source = fs.readFileSync(path.join(__dirname, "../src/extension.ts"), "utf8");
   for (const name of retired) assert.ok(!source.includes(`codexUsage.${name}`), name);
-  assert.ok(WEBVIEW_COMMANDS.includes("codexUsage.exportAgentActivityCsv"));
+  assert.ok(!WEBVIEW_COMMANDS.includes("codexUsage.exportAgentActivityCsv"));
+  assert.ok(manifest.contributes.commands.some(item => item.command === "codexUsage.exportAgentActivityCsv"));
   assert.ok(manifest.contributes.commands.some(item => item.command === "codexUsage.handoffLegacyService"));
 });
 
@@ -30,7 +31,7 @@ test("both dashboard views omit Task Transfer and retain capture and storage wor
     assert.match(html, /command:codexUsage\.showStorageView/);
     assert.doesNotMatch(html, /<script/i);
   }
-  assert.match(usage, /command:codexUsage\.exportAgentActivityCsv/);
+  assert.doesNotMatch(usage, /command:codexUsage\.exportAgentActivityCsv/);
 });
 
 test("clean extension output contains no retired transfer implementation", () => {

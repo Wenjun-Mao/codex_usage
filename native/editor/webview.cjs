@@ -80,7 +80,7 @@ function view(root) {
   const find = name => all.find(n => has(n, name));
   const bar = find("companion-actions");
   assert(!all.some(n => has(n, "notice") && has(n, "error")), "dashboard error");
-  if (!bar || find("loading") || all.some(n => attr(n, "role") === "status"
+  if (!bar || find("loading") || find("cu-retained") || all.some(n => attr(n, "role") === "status"
       && has(n, "notice"))) return;
   const link = name => all.find(n => href(n) === command(name));
   const issued = name => all.filter(n => href(n).startsWith(command(name) + "?"));
@@ -90,11 +90,21 @@ function view(root) {
     return [label, { value, detail }];
   }));
   const meters = all.filter(n => n.nodeName === "METER").map(n => Number(attr(n, "value")));
-  const project = link("selectProjects");
+  const filter = link("selectProjects");
+  const count = attr(bar, "data-project-count");
+  // Older packages have a permanent project picker. The compact header
+  // only shows the picker for a fixed selection. Reject inconsistent views.
+  let project;
+  if (count === undefined && filter) project = text(filter);
+  else if (count === "0" && !filter) project = "All Projects";
+  else if (/^[1-9]\d*$/.test(count) && filter && text(filter) === "Filtered"
+      && attr(filter, "aria-label")?.startsWith(count + " ")) {
+    project = count + (count === "1" ? " Project" : " Projects");
+  }
   const capture = link("captureNow");
   if (!project || !capture || text(capture) !== "Capture Usage") return;
   return {
-    bar, issued, find, link, chart, kpis, meters, project: text(project), capture,
+    bar, issued, find, link, chart, kpis, meters, project, capture,
     state: chart && JSON.parse(attr(chart, "data-state")),
     rows: all.filter(n => n.nodeName === "TR" && elements(n)[0]?.nodeName === "TD"),
   };

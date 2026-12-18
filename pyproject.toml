@@ -1,6 +1,6 @@
 [project]
 name = "codex-usage"
-version = "3.0.0"
+version = "3.1.0"
 description = "Private capture and ledger core for the Codex Usage VS Code companion"
 readme = "README.md"
 license = "MIT"

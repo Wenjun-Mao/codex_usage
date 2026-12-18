@@ -123,6 +123,15 @@ writers and work on a separate copy of the verified pre-upgrade snapshot.
 
 ## Usage And Capture
 
+The calendar changes the date range. The icon next to **Capture Usage**
+changes the theme. **Select Projects** and **Export Agent Activity CSV**
+are in the Command Palette. When **Filtered** is visible, select it and
+choose **All Projects** to include newly discovered projects too.
+
+Warnings appear at the bottom of each view, after Observed Output Speed
+in Usage and after the task list in Storage. Current readings, pricing
+coverage, and verified totals remain beside their metrics.
+
 Both collectors bundle official SQLite 3.54.1. Idle WAL maintenance preserves
 source history and defers physical reclamation while readers or writers are
 busy. There is no 512 MiB derived-data cap or automatic sidecar sweep; the

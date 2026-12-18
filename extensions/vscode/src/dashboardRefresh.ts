@@ -189,6 +189,7 @@ export class DashboardRefresh {
         clearTimeout(this.timer);
         const state = { ...pendingControls, loadedSeconds: report.elapsed_seconds,
           cacheHit: report.cache_hit, lastCaptureAt: report.status.last_capture_at,
+          reportScope: report.report_scope,
           lastCaptureFailed: captureFailed(report.status) };
         const rendered = decorateUsageReport(report.html, state, webview.cspSource);
         this.verified.accept(collector, selection, report, state);

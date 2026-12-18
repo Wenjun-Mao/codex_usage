@@ -3,10 +3,31 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { select, total, Desktop } = require("./controls.cjs");
+const { view } = require("../../../editor/webview.cjs");
 
 const id = "synthetic.codex-usage-dashboard";
 const frame = { type: "iframe", targetId: "frame", url: "vscode-webview://trial/index.html?extensionId=" + id };
 const page = { type: "page", targetId: "workbench", url: "vscode-file://vscode-app/out/workbench.html" };
+
+test("compact header verifies the project scope even without an all-projects link", () => {
+  const link = (cmd, label) => ({
+    attributes: ["href", "command:codexUsage." + cmd, "aria-label", "1 project selected"],
+    children: [{ nodeType: 3, nodeValue: label }],
+  });
+  const root = (count, label) => ({
+    attributes: ["class", "companion-actions", ...(count == null ? [] : ["data-project-count", count])],
+    children: [link("captureNow", "Capture Usage"), ...(label ? [link("selectProjects", label)] : [])],
+  });
+  assert.equal(view(root(null, "All Projects")).project, "All Projects");
+  assert.equal(view(root("0")).project, "All Projects");
+  assert.equal(view(root("1", "Filtered")).project, "1 Project");
+  const retained = root("0");
+  retained.children.push({ attributes: ["class", "cu-retained"] });
+  assert.equal(view(retained), undefined);
+  for (const inconsistent of [root(null), root("1"), root("0", "Filtered"), root("2", "Filtered")]) {
+    assert.equal(view(inconsistent), undefined);
+  }
+});
 
 test("attach only to one VS Code workbench and the specific extension's iframe", () => {
   const foreign = [

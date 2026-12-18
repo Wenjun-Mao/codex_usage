@@ -28,8 +28,7 @@ test("usage report receives companion controls and restrictive CSP", () => {
   assert.doesNotMatch(result, /href="command:codexUsage\.refreshDashboard"/);
   assert.doesNotMatch(result, /aria-label="Reload usage from ledger"/);
   assert.match(result, /Range: 30d/);
-  assert.match(result, /Export Agent Activity CSV/);
-  assert.match(result, /command:codexUsage\.exportAgentActivityCsv/);
+  assert.doesNotMatch(result, /Export Agent Activity CSV|command:codexUsage\.(?:exportAgentActivityCsv|selectProjects)/);
   assert.match(result, /data-codex-theme="night"/);
   assert.doesNotMatch(result, />Refresh</);
   assert.match(result, /Loaded in 0\.04s/);

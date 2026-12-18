@@ -53,7 +53,7 @@ test("retained content requires the same ledger, account reading, selection and 
   assert.equal(retain({ ...status, report_scope: undefined }), undefined);
 });
 
-test("a retained report uses only a current, same-scope capture failure for its header", () => {
+test("a retained report uses only a current, same-scope capture failure for its warnings", () => {
   const now = Date.now();
   const { status, report } = fixture(now);
   const previousCapture = new Date(now - 2_000).toISOString();

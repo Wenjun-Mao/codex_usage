@@ -151,8 +151,13 @@ Open **Usage** to review:
 - root-task versus structured-subagent usage, split again by model;
 - exact model details, including unknown or currently unpriced usage.
 
-Choose a preset or **Custom date range**, project filter, and explicit Auto,
-Day, or Night theme. Custom dates use the configured local timezone, include
+Use the calendar to choose a preset or **Custom date range**, and the theme
+icon for Auto, Day, or Night. The Command Palette offers **Codex Usage: Select
+Projects** and **Codex Usage: Export Agent Activity CSV**. A saved project
+selection appears as **Filtered**; choose **All Projects** to clear it.
+Warnings are grouped at the bottom of each view.
+
+Custom dates use the configured local timezone, include
 both endpoints, reject future dates, and do not accept arbitrary timestamps.
 Project Breakdown always shows role-level tokens and API-equivalent dollars.
 The shared **Compare by** control scales both Project Breakdown and Model Mix by

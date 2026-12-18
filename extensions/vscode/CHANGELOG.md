@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Keep the full Usage report in one view. Collect warnings at the bottom
+  of Usage and Storage and put explanations next to their section headings.
+- Use the calendar and theme controls in the dashboard. CSV export and
+  project selection stay in the Command Palette. A saved project filter
+  remains visible until you choose All Projects.
+
 ## 3.0.0 - 2026-12-18
 
 - Replace the bundled Python collector with a native Rust executable on
