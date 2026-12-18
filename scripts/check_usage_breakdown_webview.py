@@ -16,13 +16,12 @@ from urllib.parse import unquote
 from playwright.async_api import async_playwright
 from codex_usage.agent_settings import AgentSettings, save_agent_settings
 
-from check_speed_webview import disposable_command, stop_owned_host, wait_cdp_endpoint
+from check_speed_webview import disposable_command, finish_native_input, stop_owned_host, wait_cdp_endpoint
 from speed_native_target import NativeSpeedTarget, attach_speed_target, attributes, node_text, nodes, wait_native_state
 from usage_breakdown_fixture import breakdown_home
 from breakdown_native_hover import check_native_hover
 from theme_native_journey import theme_journey
 from release.native import bind_evidence, prepare_extension
-from release.process_state import atomic_json
 
 
 def decode(uri):
@@ -190,9 +189,9 @@ async def main():
                     await click(await target.label_for(lambda s: s["view"] == "time" and bool(s["project"])))
                     clicks.append(await target.keyboard("Daily"))
                     theme = await theme_journey(target, root, args.output)
-                    atomic_json(root / "clicked.json", clicks)
-                    await target.close()
-                    await browser.close()
+                    diagnostics["stage"] = "disconnect"
+                    await finish_native_input(root, clicks, target, browser)
+                    diagnostics["stage"] = "host evidence"
                 while not (root / "host-evidence.json").exists():
                     if (root / "failure.txt").exists():
                         raise RuntimeError((root / "failure.txt").read_text())

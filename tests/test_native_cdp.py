@@ -172,6 +172,36 @@ def test_native_entrypoints_record_and_reraise_closure_failures(entrypoint, tmp_
     assert diagnostics["failure"] == "CancelledError: original closure"
 
 
+@pytest.mark.parametrize("failure", [None, "target", "browser"])
+def test_native_completion_disposes_panel_only_after_disconnect(tmp_path, failure):
+    harness = load_tool("check_speed_webview")
+    signal = tmp_path / "clicked.json"
+    clicks = [{"label": "Daily", "keyboard": True}]
+    closed = []
+
+    class Connection:
+        def __init__(self, name):
+            self.name = name
+
+        async def close(self):
+            # The host is free to dispose its panel as soon as the file appears.
+            await asyncio.sleep(0)
+            assert not signal.exists(), "host can invalidate the active CDP session"
+            if failure == self.name:
+                raise RuntimeError(f"{self.name} disconnect failed")
+            closed.append(self.name)
+
+    finish = harness.finish_native_input(tmp_path, clicks, Connection("target"), Connection("browser"))
+    if failure:
+        with pytest.raises(RuntimeError, match=f"{failure} disconnect failed"):
+            asyncio.run(finish)
+        assert not signal.exists()
+    else:
+        asyncio.run(finish)
+        assert closed == ["target", "browser"]
+        assert json.loads(signal.read_text()) == clicks
+
+
 def test_standalone_speed_provenance_includes_extracted_transport():
     harness = load_tool("check_speed_webview")
     hashes = harness.source_fingerprints(Path(__file__).resolve().parents[1])

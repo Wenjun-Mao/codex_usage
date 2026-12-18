@@ -19,6 +19,7 @@ from urllib.request import ProxyHandler, build_opener
 from playwright.async_api import async_playwright
 
 from observed_speed_fixture import chart_home
+from release.process_state import atomic_json
 from speed_native_target import attach_speed_target, wait_native_state
 
 
@@ -209,6 +210,13 @@ def accept_native_link(root, port, deadline, output):
     return asyncio.run(accept_native_link_async(root, port, deadline, output))
 
 
+async def finish_native_input(root, clicks, target, browser):
+    # Both hosts may dispose the webview immediately on seeing clicked.json.
+    await target.close()
+    await browser.close()
+    atomic_json(root / "clicked.json", clicks)
+
+
 async def accept_native_link_async(root, port, deadline, output):
     diagnostics = {"synthetic_only": True, "stage": "endpoint", "endpoint_attempts": 0}
     diagnostics_path = output / "cdp-diagnostics.json"
@@ -236,10 +244,9 @@ async def accept_native_link_async(root, port, deadline, output):
                 state = await wait_native_state(target, args, navigation_args, matches_navigation)
                 clicks.append({"label": label, "requested": args, "rendered": state})
                 await target.screenshot(output / f"native-{len(clicks)}-{label.lower()}.png")
-            diagnostics.update(stage="complete", rendered_clicks=clicks)
-            (root / "clicked.json").write_text(json.dumps(clicks))
-            await target.close()
-            await browser.close()
+            diagnostics.update(stage="disconnect", rendered_clicks=clicks)
+            await finish_native_input(root, clicks, target, browser)
+            diagnostics["stage"] = "complete"
     except (Exception, asyncio.CancelledError) as error:
         diagnostics["failure"] = f"{type(error).__name__}: {error}"
         raise
