@@ -18,7 +18,8 @@ const LOCAL: &str = "native-replica-stamps:";
 /// before it got a parser owner. Such a row may compete for a fresh header
 /// read, never resume at an offset. Reject even superseded generations.
 pub fn failed_inventory(db: &Connection, key: &str, path: &str, error: &str) -> Result<bool> {
-    if error != "PaginatedHistoryError: paginated_history_source_changed" {
+    let unavailable = error == "PaginatedHistoryError: paginated_history_source_unavailable";
+    if !unavailable && error != "PaginatedHistoryError: paginated_history_source_changed" {
         return Ok(false);
     }
     let Some(id) = Physical::parse(Path::new(path)) else {
@@ -27,14 +28,20 @@ pub fn failed_inventory(db: &Connection, key: &str, path: &str, error: &str) -> 
     // Replica selection can establish the canonical page key before the
     // resolver fails. Neither key form authorizes reuse of any prior state.
     let canonical = id.logical != id.physical && key == format!("codex-usage:page:{}", id.physical);
-    if !canonical && key != crate::inventory::fallback_key(path) {
+    let fallback = key == crate::inventory::fallback_key(path);
+    if !canonical && !fallback {
         return Ok(false);
     }
+    // After promoting a failed fallback to its actual key, 2.14 can leave
+    // just the missing files row. It has no path ownership or parse offset.
+    // Never infer this from the diagnostic alone or waive a fact check.
+    let retired_fallback = unavailable && fallback;
     Ok(db
         .prepare_cached(
-            "select 1 from files f join ledger_sources s on s.source_key=f.file_key
-         where f.file_key=?1 and f.session_id is null and f.path=s.path
-         and s.is_stale=1 and s.error=f.error and s.stale_reason=f.error
+            "select 1 from files f left join ledger_sources s on s.source_key=f.file_key
+         where f.file_key=?1 and f.session_id is null
+         and ((f.path=s.path and s.is_stale=1 and s.error=f.error and s.stale_reason=f.error)
+              or (?2 and f.is_missing=1 and s.source_id is null))
          and not exists(select 1 from ledger_generations g where g.source_id=s.source_id)
          and not exists(select 1 from usage_records where file_key=?1)
          and not exists(select 1 from session_metadata where file_key=?1)
@@ -45,7 +52,7 @@ pub fn failed_inventory(db: &Connection, key: &str, path: &str, error: &str) -> 
          and not exists(select 1 from speed_cache_tools where file_key=?1)
          and not exists(select 1 from speed_cache_uncertain_tools where file_key=?1)",
         )?
-        .exists([key])?)
+        .exists((key, retired_fallback))?)
 }
 
 // v2.14.0 session_replica_selection._signature uses Python json.dumps
