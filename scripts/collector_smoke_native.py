@@ -1,5 +1,6 @@
 """Transient VS Code owner in a private Rust sandbox, inside run_driver's group/Job."""
 from contextlib import closing, contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -30,21 +31,34 @@ def native_environment(root, home):
 
 def _descriptor(path, process, home, launch):
     deadline = time.monotonic() + 30
+    # A Windows open can briefly report EACCES as the atomic publish handle
+    # closes. Bound these retries separately within the original startup wait.
+    sharing_retries = 20
     while time.monotonic() < deadline:
         require(process.poll() is None, f"Native agent exited before ready: {process.returncode}")
         try:
-            desc = json.loads(path.read_bytes())
+            raw = path.read_bytes()
         except FileNotFoundError:
-            time.sleep(.025)
-            continue
-        require(desc.get("pid") == process.pid and desc.get("parent_pid") == os.getpid()
-                and desc.get("process_owner") == "transient" and desc.get("launch_id") == launch
-                and desc.get("codex_home") == str(home) and desc.get("api_version") == 1
-                and type(desc.get("port")) is int and 0 < desc["port"] <= 65535
-                and isinstance(desc.get("token"), str) and desc["token"],
-                "Native descriptor is not the requested direct VS Code child")
-        return desc
-    raise TimeoutError("Native collector descriptor timeout")
+            pass
+        except PermissionError as error:
+            if (os.name != "nt" or error.errno != errno.EACCES
+                    or getattr(error, "winerror", None) not in (None, 5, 32, 33)
+                    or not sharing_retries):
+                raise
+            sharing_retries -= 1
+        else:
+            break
+        time.sleep(.025)
+    else:
+        raise TimeoutError("Native collector descriptor timeout")
+    desc = json.loads(raw)
+    require(desc.get("pid") == process.pid and desc.get("parent_pid") == os.getpid()
+            and desc.get("process_owner") == "transient" and desc.get("launch_id") == launch
+            and desc.get("codex_home") == str(home) and desc.get("api_version") == 1
+            and type(desc.get("port")) is int and 0 < desc["port"] <= 65535
+            and isinstance(desc.get("token"), str) and desc["token"],
+            "Native descriptor is not the requested direct VS Code child")
+    return desc
 
 
 def ready(client, desc):

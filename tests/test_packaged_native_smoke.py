@@ -1,7 +1,10 @@
 """Focused negative tests; the release smoke itself runs the packaged binary."""
+import errno
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -12,6 +15,78 @@ client = load_tool("smoke-test-packaged-agent")
 native = load_tool("collector_smoke_native")
 workload = load_tool("packaged_native_workload_smoke")
 fixture = load_tool("observed_speed_fixture")
+
+
+@pytest.fixture
+def descriptor_wait(monkeypatch):
+    owner = SimpleNamespace(pid=11, poll=Mock(return_value=None), returncode=None)
+    path = Mock()
+    valid = dict(pid=11, parent_pid=10, process_owner="transient", launch_id="trial",
+                 codex_home="synthetic", api_version=1, port=1234, token="fixture")
+    clock = SimpleNamespace(monotonic=Mock(return_value=0), sleep=Mock())
+    monkeypatch.setattr(native, "os", SimpleNamespace(name="nt", getpid=lambda: 10))
+    monkeypatch.setattr(native, "time", clock)
+    return SimpleNamespace(read=path.read_bytes, owner=owner, valid=valid, clock=clock,
+                           wait=lambda: native._descriptor(path, owner, "synthetic", "trial"))
+
+
+@pytest.mark.parametrize("winerror", [None, 5, 32, 33])
+def test_native_descriptor_handles_brief_windows_denial(descriptor_wait, winerror):
+    d = descriptor_wait
+    denied = PermissionError(errno.EACCES, "busy")
+    if winerror is not None:
+        denied.winerror = winerror
+    d.read.side_effect = [FileNotFoundError(), denied, json.dumps(d.valid).encode()]
+    assert d.wait() == d.valid
+    assert d.owner.poll.call_count == d.read.call_count == 3
+
+
+def test_native_descriptor_denial_does_not_extend_startup_or_mask_exit(descriptor_wait):
+    d = descriptor_wait
+    d.read.side_effect = PermissionError(errno.EACCES, "busy")
+    d.clock.monotonic.side_effect = [0, 29.99, 30.01]
+    with pytest.raises(TimeoutError, match="descriptor timeout"):
+        d.wait()
+    assert d.read.call_count == 1
+    d.clock.monotonic.side_effect = None
+    d.owner.poll.side_effect = [None, 1]
+    with pytest.raises(ValueError, match="exited before ready"):
+        d.wait()
+    assert d.read.call_count == 2
+
+
+def test_native_descriptor_denial_is_bounded_and_windows_only(descriptor_wait):
+    d = descriptor_wait
+    d.clock.monotonic.side_effect = range(100)
+    d.read.side_effect = PermissionError(errno.EACCES, "denied")
+    with pytest.raises(PermissionError, match="denied"):
+        d.wait()
+    assert d.read.call_count == 21
+    native.os.name = "posix"
+    with pytest.raises(PermissionError, match="denied"):
+        d.wait()
+    assert d.read.call_count == 22
+
+
+def test_native_descriptor_unrelated_windows_errors_are_terminal(descriptor_wait):
+    d = descriptor_wait
+    denied = PermissionError(errno.EACCES, "unrelated")
+    denied.winerror = 65
+    for failure in (denied, PermissionError(errno.EPERM, "policy"), OSError(errno.EIO, "disk")):
+        d.read.side_effect = failure
+        with pytest.raises(OSError) as exc:
+            d.wait()
+        assert exc.value is failure
+    d.clock.sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [b"{", b'{"pid": 999}'])
+def test_native_descriptor_invalid_data_after_denial_is_terminal(descriptor_wait, invalid):
+    d = descriptor_wait
+    d.read.side_effect = [PermissionError(errno.EACCES, "busy"), invalid, json.dumps(d.valid).encode()]
+    with pytest.raises(ValueError):
+        d.wait()
+    assert d.read.call_count == 2
 
 
 @pytest.mark.parametrize("args", [
