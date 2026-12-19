@@ -203,7 +203,6 @@ fn growth_requires_a_complete_extent_and_valid_tail() {
 }
 
 #[test]
-#[ignore = "large synthetic archive capacity screen"]
 fn large_projected_continuation_fits_without_revisiting_its_body() {
     let mut f = Fixture::new();
     let path = paginated(&mut f, false);
@@ -218,7 +217,13 @@ fn large_projected_continuation_fits_without_revisiting_its_body() {
         writeln!(file, "{tool}").unwrap();
     }
     drop(file);
-    while usage_ingest::capture(&mut f.db, &f.home, false).unwrap()["baseline_pending"] == true {}
+    assert!(
+        (0..32).any(
+            |_| usage_ingest::capture(&mut f.db, &f.home, false).unwrap()["baseline_pending"]
+                == false
+        ),
+        "synthetic baseline did not converge"
+    );
     bind(&f, false);
     let mut timing = start(&f, &path);
     let mut input = BufReader::new(fs::File::open(&path).unwrap());
@@ -229,14 +234,7 @@ fn large_projected_continuation_fits_without_revisiting_its_body() {
     }
     drop(input);
     fs::remove_file(&path).unwrap();
-    let started = std::time::Instant::now();
     materialize(&mut f, timing);
-    let bytes = f.scalar::<i64>("SELECT sum(length(evidence_json)) FROM speed_cache_facts");
-    eprintln!(
-        "synthetic publication {:?}; serialized cached facts {} bytes",
-        started.elapsed(),
-        bytes
-    );
     assert_eq!(
         f.scalar::<i64>("SELECT count(*) FROM ledger_speed_facts WHERE reason=''"),
         33_841
