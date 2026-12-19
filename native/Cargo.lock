@@ -203,7 +203,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "codex-usage-native"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -217,6 +217,7 @@ dependencies = [
  "percent-encoding",
  "rusqlite",
  "rustc-hash",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2",
@@ -975,6 +976,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1194,6 +1204,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1219,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "usage-account"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1235,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "usage-agent"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1263,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "usage-chart"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1281,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "usage-cli"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1308,7 +1324,7 @@ dependencies = [
 
 [[package]]
 name = "usage-companion"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1327,7 +1343,7 @@ dependencies = [
 
 [[package]]
 name = "usage-dashboard"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1350,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "usage-fleet"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1368,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "usage-ingest"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1376,6 +1392,7 @@ dependencies = [
  "libc",
  "regex",
  "rusqlite",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2",
@@ -1391,7 +1408,7 @@ dependencies = [
 
 [[package]]
 name = "usage-ledger"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1408,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "usage-legacy"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1430,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "usage-metrics"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1450,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "usage-probe"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1469,7 +1486,7 @@ dependencies = [
 
 [[package]]
 name = "usage-profile"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "dunce",
@@ -1480,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "usage-query"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1499,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "usage-signals"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1522,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "usage-storage"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1543,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "usage-view"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "percent-encoding",
@@ -1555,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "usage-web"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "anyhow",
  "chrono",

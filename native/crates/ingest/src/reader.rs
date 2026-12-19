@@ -1,11 +1,10 @@
-use crate::inventory::Source;
+use crate::inventory::{Input, Source};
 use anyhow::{Result, bail, ensure};
 use regex::bytes::Regex;
 use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use std::{
     fmt,
-    fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Take},
     sync::LazyLock,
 };
@@ -177,7 +176,8 @@ pub enum Row {
 }
 
 pub struct Reader {
-    reader: BufReader<Take<File>>,
+    reader: BufReader<Take<Input>>,
+    pub keep_skipped: bool,
     buf: Vec<u8>,
     pub position: u64,
     end: u64,
@@ -185,19 +185,28 @@ pub struct Reader {
 }
 impl Reader {
     pub fn new(s: &Source, start: u64, limit: u64) -> Result<Self> {
-        Self::with_buffer(s, start, 256 * 1024, limit)
+        Self::bounded(s, s.open()?, start, limit)
+    }
+    pub fn bounded(s: &Source, input: Input, start: u64, limit: u64) -> Result<Self> {
+        Self::with_buffer(s, input, start, 256 * 1024, limit)
     }
     pub fn header(s: &Source, limit: u64) -> Result<Self> {
-        Self::with_buffer(s, 0, 4096, limit)
+        Self::with_buffer(s, s.open()?, 0, 4096, limit)
     }
-    fn with_buffer(s: &Source, start: u64, capacity: usize, limit: u64) -> Result<Self> {
-        let mut f = s.open()?;
+    fn with_buffer(
+        s: &Source,
+        mut f: Input,
+        start: u64,
+        capacity: usize,
+        limit: u64,
+    ) -> Result<Self> {
         ensure!(s.stamp.size >= start, "source truncated");
         f.seek(SeekFrom::Start(start))?;
         let end = s.stamp.size.min(start.saturating_add(limit));
         let reader = BufReader::with_capacity(capacity, f.take(end - start));
         Ok(Self {
             reader,
+            keep_skipped: false,
             buf: Vec::new(),
             position: start,
             end,
@@ -220,6 +229,9 @@ impl Reader {
     pub fn bytes(&self) -> &[u8] {
         &self.buf
     }
+    pub fn prefix(&self) -> &[u8] {
+        &self.buf[..self.buf.len().min(PREFIX as usize)]
+    }
     fn row(&mut self, drain: bool, recovered: bool) -> Result<Row> {
         self.buf.clear();
         if self.position == self.end {
@@ -238,6 +250,9 @@ impl Reader {
                     ensure!(!part.is_empty(), "source truncated while draining");
                     let newline = part.iter().position(|&b| b == b'\n');
                     let n = newline.map_or(part.len(), |i| i + 1);
+                    if self.keep_skipped {
+                        self.buf.extend_from_slice(&part[..n]);
+                    }
                     self.reader.consume(n);
                     self.position += n as u64;
                     if newline.is_some() {

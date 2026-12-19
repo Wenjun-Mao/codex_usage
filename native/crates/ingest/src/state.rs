@@ -213,6 +213,8 @@ pub struct State {
     pub speed_state: Value,
     pub row_drain: Value,
     pub history_baseline_pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_opening_usage: Option<Usage>,
     #[serde(deserialize_with = "nullable")]
     pub history_boundary_digest: Option<String>,
     pub root_inline_replay_possible: bool,
@@ -269,6 +271,13 @@ impl State {
             return false;
         }
         let digest = self.history_boundary_digest.as_deref();
+        if let Some(usage) = self.history_opening_usage
+            && (!usage.consistent()
+                || root.history_base.is_none()
+                || self.history_gap_ordinal.is_some())
+        {
+            return false;
+        }
         let Some(b) = &root.history_base else {
             return digest == Some("")
                 && !self.history_baseline_pending

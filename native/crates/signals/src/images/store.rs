@@ -25,10 +25,45 @@ pub(super) fn attribution(db: &Connection, key: &str, op: &Operation) -> Result<
 }
 
 pub fn publish(db: &Connection, key: &str, generation: i64, changes: &Changes) -> Result<bool> {
+    write(db, key, generation, changes, false)
+}
+
+/// Historical slices can end after the invocation but before its result.
+/// They may fill missing calls or enrich matching artifact metadata, not
+/// revise the language writer's settled outcome, count or usage.
+pub fn recover(db: &Connection, key: &str, generation: i64, changes: &Changes) -> Result<bool> {
+    write(db, key, generation, changes, true)
+}
+
+fn write(
+    db: &Connection,
+    key: &str,
+    generation: i64,
+    changes: &Changes,
+    recovering: bool,
+) -> Result<bool> {
+    let mut changed = false;
     for op in changes.values() {
         let micros = micros(op)?;
         let evidence = dump(&json!(op.evidence), true);
         let usage = dump(&op.usage, true);
+        if recovering
+            && db
+                .prepare_cached(
+                    "SELECT 1 FROM ledger_image_events WHERE generation_id=? AND tool_call_id=?
+               AND outcome!='attempted' AND (outcome!=? OR output_count!=? OR usage_json!=?)",
+                )?
+                .exists(params![
+                    generation,
+                    op.tool_call_id,
+                    op.outcome,
+                    op.output_count,
+                    usage
+                ])?
+        {
+            continue;
+        }
+        changed = true;
         let (family, variant, raw) = artifacts::model(&op.evidence);
         let (project_key, label) = attribution(db, key, op)?;
         let project = project(db, op, &project_key, &label)?;
@@ -58,7 +93,7 @@ pub fn publish(db: &Connection, key: &str, generation: i64, changes: &Changes) -
                 op.usage_role,op.turn_id,project,op.kind,op.outcome,op.output_count,op.output_width,
                 op.output_height,op.output_format,op.quality,family,variant,raw,evidence,usage])?;
     }
-    Ok(!changes.is_empty())
+    Ok(changed)
 }
 
 fn project(db: &Connection, op: &Operation, key: &str, label: &str) -> Result<i64> {

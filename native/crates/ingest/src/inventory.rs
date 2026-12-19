@@ -5,9 +5,9 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::{
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::{Cursor, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 use walkdir::WalkDir;
 
@@ -94,7 +94,7 @@ impl Stamp {
     fn file(file: &File) -> Result<Self> {
         Ok(Self::read(&file.metadata()?))
     }
-    fn path(_path: &Path, m: &fs::Metadata) -> Result<Self> {
+    pub(crate) fn path(_path: &Path, m: &fs::Metadata) -> Result<Self> {
         ensure!(m.is_file(), "not a regular rollout");
         #[cfg(unix)]
         return Ok(Self::read(m));
@@ -121,7 +121,18 @@ fn open_regular(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// A verified stamp mismatch, distinct from a failed metadata read.
 #[derive(Debug)]
+pub struct SourceChanged;
+
+impl std::fmt::Display for SourceChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("source changed during capture")
+    }
+}
+impl std::error::Error for SourceChanged {}
+
+#[derive(Debug, Clone)]
 pub struct Source {
     pub path: PathBuf,
     pub dir: PathBuf,
@@ -129,6 +140,53 @@ pub struct Source {
     pub storage: &'static str,
     pub stamp: Stamp,
     pub id: Option<Physical>,
+    // A bounded, verified archive leaf retains the original ledger path
+    // and byte coordinates, never a temporary plaintext rollout.
+    pub compressed: Option<(Stamp, Arc<[u8]>)>,
+}
+
+pub enum Input {
+    Plain(File),
+    Decoded(Cursor<Arc<[u8]>>),
+}
+
+impl Input {
+    // Used serially. Seek explicitly before reading from either descriptor.
+    pub fn duplicate(&self) -> Result<Self> {
+        Ok(match self {
+            Self::Plain(file) => Self::Plain(file.try_clone()?),
+            Self::Decoded(cursor) => Self::Decoded(cursor.clone()),
+        })
+    }
+
+    pub fn windows(&mut self, offset: u64, bytes: &mut u64) -> Result<Windows> {
+        let width = offset.min(WINDOW);
+        let head = read_at(self, 0, width, bytes)?;
+        let tail = if offset <= WINDOW {
+            head.clone()
+        } else {
+            read_at(self, offset - width, width, bytes)?
+        };
+        Ok(Windows { head, tail })
+    }
+}
+
+impl Read for Input {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(f) => f.read(buf),
+            Self::Decoded(f) => f.read(buf),
+        }
+    }
+}
+
+impl Seek for Input {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::Plain(f) => f.seek(pos),
+            Self::Decoded(f) => f.seek(pos),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
@@ -168,41 +226,51 @@ impl Source {
     pub fn fallback(&self) -> String {
         fallback_key(self.name())
     }
-    pub fn open(&self) -> Result<File> {
+    pub fn file(&self) -> Result<File> {
+        ensure!(self.compressed.is_none(), SourceChanged);
         let f = open_regular(&self.path)?;
-        self.check(&f)?;
+        ensure!(Stamp::file(&f)? == self.stamp, SourceChanged);
+        self.stable()?;
         Ok(f)
     }
-    pub fn check(&self, f: &File) -> Result<()> {
-        ensure!(
-            Stamp::file(f)? == self.stamp,
-            "source changed during capture"
-        );
+    pub fn open(&self) -> Result<Input> {
+        if let Some((_, data)) = &self.compressed {
+            self.stable()?;
+            return Ok(Input::Decoded(Cursor::new(data.clone())));
+        }
+        self.file().map(Input::Plain)
+    }
+    pub fn check(&self, f: &Input) -> Result<()> {
+        if let Input::Plain(file) = f {
+            ensure!(Stamp::file(file)? == self.stamp, SourceChanged);
+        }
         self.stable()
     }
     pub fn stable(&self) -> Result<()> {
+        if let Some((stamp, _)) = self.compressed.as_ref() {
+            let zst = self.path.with_extension("jsonl.zst");
+            ensure!(
+                self.path
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    && Stamp::path(&zst, &zst.symlink_metadata()?)? == *stamp,
+                SourceChanged
+            );
+            return Ok(());
+        }
         let m = self.path.symlink_metadata()?;
-        ensure!(
-            Stamp::path(&self.path, &m)? == self.stamp,
-            "source changed during capture"
-        );
+        ensure!(Stamp::path(&self.path, &m)? == self.stamp, SourceChanged);
         Ok(())
     }
     pub fn windows(&self, offset: u64, bytes: &mut u64) -> Result<Windows> {
         ensure!(offset <= self.stamp.size, "shorter_than_retained_prefix");
         let mut f = self.open()?;
-        let width = offset.min(WINDOW);
-        let head = read_at(&mut f, 0, width, bytes)?;
-        let tail = if offset <= WINDOW {
-            head.clone()
-        } else {
-            read_at(&mut f, offset - width, width, bytes)?
-        };
+        let windows = f.windows(offset, bytes)?;
         self.check(&f)?;
-        Ok(Windows { head, tail })
+        Ok(windows)
     }
 }
-pub fn read_at(f: &mut File, offset: u64, width: u64, bytes: &mut u64) -> Result<Vec<u8>> {
+pub fn read_at(f: &mut Input, offset: u64, width: u64, bytes: &mut u64) -> Result<Vec<u8>> {
     f.seek(SeekFrom::Start(offset))?;
     let mut buf = Vec::with_capacity(width as usize);
     let mut reader = f.take(width);
@@ -251,6 +319,7 @@ impl Inventory {
                     storage,
                     id,
                     stamp,
+                    compressed: None,
                 });
             }
         }

@@ -1,10 +1,12 @@
 use crate::encoding::{dump, text};
 use crate::timing::Evidence;
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+
+mod overlap;
 
 pub type Ids = BTreeSet<String>;
 
@@ -65,6 +67,53 @@ fn signature(fact: &mut Value) -> String {
     hex::encode(Sha256::digest(dump(fact, false).as_bytes()))
 }
 
+fn agrees(fact: &Value, r: &Row<'_>) -> Result<bool> {
+    let mut matched = fact["record_index"] == r.get::<_, i64>(0)? && fact["metric_version"] == 1;
+    for (i, k) in ["timestamp", "task_id", "turn_id", "model"]
+        .into_iter()
+        .enumerate()
+    {
+        matched &= fact[k] == r.get_ref(i + 3)?.as_str()?;
+    }
+    for i in 0..6 {
+        matched &= fact["usage"][i] == r.get::<_, i64>(i + 7)?
+    }
+    Ok(matched)
+}
+
+// During repair never let a shifted slice become the next resume point,
+// even when every individual fact would have been excluded at publication.
+pub fn aligned(db: &Connection, generation: i64, start: i64, evidence: &Evidence) -> Result<bool> {
+    if evidence.facts.is_empty() {
+        return Ok(true);
+    }
+    let mut stmt = db.prepare_cached(
+        "SELECT e.source_record_index,c.effort,e.timestamp_us,e.timestamp,e.task_id,e.turn_id,m.model_key,
+            e.input_tokens,e.cached_input_tokens,e.cache_write_input_tokens,
+            e.output_tokens,e.reasoning_output_tokens,e.total_tokens
+         FROM ledger_usage_events e JOIN ledger_models m USING(model_id) JOIN ledger_contexts c USING(context_id)
+         WHERE e.generation_id=? AND e.source_record_index>=?
+         ORDER BY e.source_record_index LIMIT ?")?;
+    let mut rows = stmt.query(params![
+        generation,
+        start,
+        i64::try_from(evidence.facts.len())?
+    ])?;
+    for fact in &evidence.facts {
+        let Some(r) = rows.next()? else {
+            return Ok(false);
+        };
+        if !agrees(fact, r)?
+            || fact["effort"] != r.get_ref(1)?.as_str()?
+            || crate::encoding::time(&fact["timestamp"]).map(|t| t.timestamp_micros())
+                != Some(r.get(2)?)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub fn publish(db: &Connection, key: &str, generation: i64, ids: &mut Ids) -> Result<bool> {
     let mut stmt=db.prepare_cached("SELECT f.record_index,f.evidence_json,e.timestamp_us,
             e.timestamp,e.task_id,e.turn_id,m.model_key,e.input_tokens,e.cached_input_tokens,
@@ -78,7 +127,7 @@ pub fn publish(db: &Connection, key: &str, generation: i64, ids: &mut Ids) -> Re
     let mut uncertain = db.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM speed_cache_uncertain_tools WHERE file_key=? AND turn_id=?)",
     )?;
-    let mut overlap=db.prepare_cached("SELECT EXISTS(SELECT 1 FROM speed_cache_tools WHERE file_key=?1 AND start_ms<?2 AND end_ms>?3)")?;
+    let mut tools = overlap::Tools::new(db, key)?;
     let mut insert =
         db.prepare_cached("INSERT OR REPLACE INTO ledger_speed_facts VALUES (?,?,?,?,?,?,?)")?;
     let mut changed = false;
@@ -86,27 +135,14 @@ pub fn publish(db: &Connection, key: &str, generation: i64, ids: &mut Ids) -> Re
         let index = r.get::<_, i64>(0)?;
         let mut fact: Value = serde_json::from_str(r.get_ref(1)?.as_str()?)?;
         let response = text(&fact["response_id"]).to_owned();
-        let mut matched = fact["record_index"] == index && fact["metric_version"] == 1;
-        for (i, k) in ["timestamp", "task_id", "turn_id", "model"]
-            .into_iter()
-            .enumerate()
-        {
-            matched &= fact[k] == r.get_ref(i + 3)?.as_str()?;
-        }
-        for i in 0..6 {
-            matched &= fact["usage"][i] == r.get::<_, i64>(i + 7)?
-        }
-        if !matched {
+        if !agrees(&fact, r)? {
             fact["reason"] = json!("trusted_event_mismatch")
         } else if fact["reason"] == "" {
             if uncertain.query_row(params![key, text(&fact["turn_id"])], |r| {
                 r.get::<_, bool>(0)
             })? {
                 fact["reason"] = json!("missing_tool_interval")
-            } else if overlap.query_row(
-                params![key, fact["end_ms"].as_f64(), fact["start_ms"].as_f64()],
-                |r| r.get::<_, bool>(0),
-            )? {
+            } else if tools.overlaps(fact["start_ms"].as_f64(), fact["end_ms"].as_f64())? {
                 fact["reason"] = json!("tool_execution_overlap")
             }
         }

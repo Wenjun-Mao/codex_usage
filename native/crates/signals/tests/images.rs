@@ -1,4 +1,6 @@
 mod common;
+#[path = "images/preservation.rs"]
+mod preservation;
 use common::*;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};

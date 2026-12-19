@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 const BUDGET: u64 = 2 * 1024 * 1024;
-const TAIL: u64 = 256 * 1024;
+pub(crate) const TAIL: u64 = 256 * 1024;
 const UNAVAILABLE: &str = "paginated_history_source_unavailable";
 const CHANGED: &str = "paginated_history_source_changed";
 
@@ -21,13 +21,33 @@ enum Counter {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Baseline {
+pub(crate) struct Baseline {
     value: Counter,
-    digest: String,
-    dependencies: Vec<Boundary>,
+    pub(crate) digest: String,
+    pub(crate) dependencies: Vec<Boundary>,
+}
+
+impl Baseline {
+    pub fn inherit(&mut self, ancestor: Self) {
+        if self.value == Counter::Absent {
+            self.value = ancestor.value;
+        }
+        self.digest = sha(std::mem::take(&mut self.digest) + &ancestor.digest);
+        self.dependencies.extend(ancestor.dependencies);
+    }
+
+    pub fn counter(&self) -> Result<Usage> {
+        match self.value {
+            Counter::Known(c) => Ok(c),
+            Counter::Barrier => bail!("paginated_history_replay_boundary_unresolved"),
+            Counter::Absent => bail!("paginated_history_counter_unavailable"),
+        }
+    }
 }
 
 pub struct History<'a> {
+    pub archive: Option<&'a Baseline>,
+    pub projection: Option<crate::archive::Projection<'a>>,
     pub quantum: u64,
     pub extra: u64,
     pub primary: u64,
@@ -42,6 +62,8 @@ pub struct History<'a> {
 impl<'a> History<'a> {
     pub fn new(inventory: &'a Inventory) -> Self {
         Self {
+            archive: None,
+            projection: None,
             quantum: 0,
             extra: 0,
             primary: 0,
@@ -76,6 +98,11 @@ impl<'a> History<'a> {
             state.previous_usage = None;
             return Ok(());
         }
+        if let Some(opening) = self.archive {
+            ensure!(opening.dependencies.first() == Some(reference), CHANGED);
+            state.history_opening_usage = Some(opening.counter()?);
+            return Self::apply(state, opening.clone());
+        }
         let mut seen = HashSet::from([id.physical.clone()]);
         let before = self.bytes;
         let available = crate::schedule::EXTRA - self.extra;
@@ -95,11 +122,10 @@ impl<'a> History<'a> {
             }
             other => other?,
         };
-        state.previous_usage = Some(match seed.value {
-            Counter::Known(c) => c,
-            Counter::Barrier => bail!("paginated_history_replay_boundary_unresolved"),
-            Counter::Absent => bail!("paginated_history_counter_unavailable"),
-        });
+        Self::apply(state, seed)
+    }
+    fn apply(state: &mut State, seed: Baseline) -> Result<()> {
+        state.previous_usage = Some(seed.counter()?);
         state.history_boundary_digest = Some(seed.digest);
         state.history_dependencies = seed.dependencies;
         state.history_baseline_pending = true;
@@ -138,11 +164,7 @@ impl<'a> History<'a> {
             let (mut local, parent) = read_prefix(source, reference, &mut self.bytes, limit)?;
             if let Some(parent) = parent {
                 let ancestor = self.resolve(&parent, seen, cache, limit)?;
-                if local.value == Counter::Absent {
-                    local.value = ancestor.value;
-                }
-                local.digest = sha(local.digest + &ancestor.digest);
-                local.dependencies.extend(ancestor.dependencies);
+                local.inherit(ancestor);
             }
             ensure!(
                 result.as_ref().is_none_or(|prior| prior == &local),
@@ -157,7 +179,7 @@ impl<'a> History<'a> {
     }
 }
 
-fn read_prefix(
+pub(crate) fn read_prefix(
     s: &Source,
     r: &Boundary,
     bytes: &mut u64,
@@ -172,6 +194,21 @@ fn read_prefix(
         "paginated_history_read_budget_exhausted"
     );
     let prefix = read_at(&mut f, 0, prefix_len, bytes)?;
+    let tail = read_at(&mut f, offset - width, width, bytes)?;
+    s.check(&f).map_err(|_| anyhow::anyhow!(CHANGED))?;
+    verify_prefix(s, r, &prefix, &tail)
+}
+
+pub(crate) fn verify_prefix(
+    s: &Source,
+    r: &Boundary,
+    prefix: &[u8],
+    tail: &[u8],
+) -> Result<(Baseline, Option<Boundary>)> {
+    let offset = r.end_byte_offset;
+    let start = offset
+        .checked_sub(tail.len() as u64)
+        .ok_or_else(|| anyhow::anyhow!(UNAVAILABLE))?;
     let head = prefix
         .split_inclusive(|c| *c == b'\n')
         .next()
@@ -194,9 +231,6 @@ fn read_prefix(
         header["ordinal"].as_u64() == Some(first) && end >= first,
         "paginated_history_metadata_ordinal_mismatch"
     );
-    let start = offset - width;
-    let tail = read_at(&mut f, start, width, bytes)?;
-    s.check(&f).map_err(|_| anyhow::anyhow!(CHANGED))?;
     let value = if offset == 0 {
         ensure!(end == first, "paginated_history_endpoint_ordinal_mismatch");
         Counter::Absent
@@ -218,7 +252,7 @@ fn read_prefix(
     };
     let mut hasher = Sha256::new();
     hasher.update(head);
-    hasher.update(&tail);
+    hasher.update(tail);
     Ok((
         Baseline {
             value,

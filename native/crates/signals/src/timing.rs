@@ -80,7 +80,7 @@ impl Timing {
         Self::default()
     }
 
-    fn boundary(turn: &str, model: &str, at: Option<f64>) -> Self {
+    pub fn boundary(turn: &str, model: &str, at: Option<f64>) -> Self {
         Self {
             version: 1,
             safe: true,

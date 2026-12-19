@@ -91,7 +91,7 @@ impl Usage {
     pub fn verified(v: &Value) -> Option<Self> {
         Self::strict(v).filter(Self::consistent)
     }
-    fn consistent(&self) -> bool {
+    pub(crate) fn consistent(&self) -> bool {
         self.input_tokens.checked_add(self.output_tokens) == Some(self.total_tokens)
             && self.cached_input_tokens <= self.input_tokens - self.cache_write_input_tokens
             && self.reasoning_output_tokens <= self.output_tokens

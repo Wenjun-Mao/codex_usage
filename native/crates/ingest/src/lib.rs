@@ -1,4 +1,5 @@
 //! Incremental, source-guarded language accounting for schema-7 ledgers.
+mod archive;
 mod checkpoint;
 mod counters;
 mod events;
@@ -16,6 +17,8 @@ mod recovery;
 mod retained;
 mod schedule;
 mod stage;
+pub use archive::ArchiveRecovery;
+pub use inventory::SourceChanged;
 pub use schedule::CaptureLimits;
 mod state;
 mod store;

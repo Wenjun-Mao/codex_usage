@@ -79,6 +79,23 @@ fn store_readout(db: &mut Connection, run_id: i64, read: rpc::Readout) -> Result
 pub struct QuotaCache(Vec<model::Observation>);
 
 impl QuotaCache {
+    pub fn projected_bytes(&self) -> usize {
+        self.0
+            .iter()
+            .map(|o| {
+                std::mem::size_of_val(o)
+                    + o.timestamp.len()
+                    + o.slot.len()
+                    + o.limit_id.len()
+                    + o.plan.len()
+            })
+            .sum()
+    }
+
+    pub fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
     /// Observe a complete event, including token_count without usage counters.
     pub fn observe(&mut self, event: &Value) {
         self.0.extend(model::rollout(event));

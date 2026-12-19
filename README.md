@@ -106,6 +106,14 @@ Recent sources are prioritized while older sources and image owners make fair
 progress. Missing or unmeasurable timing is explicit; previously captured usage
 is unchanged. Deleted or untimed logs cannot supply missing timing evidence.
 
+For a known gap in paginated usage, one separate read-only worker can
+follow a chain of local pages, including `.jsonl.zst` predecessors. It does
+not import unrelated archives. A later capture checks the file identities,
+counter deltas, existing events and timing before installing the repair in
+one transaction. An unsupported frame, ambiguous owner or conflicting
+history leaves the verified totals in place. Recovery can take several
+capture intervals; keep VS Code open and leave the original files intact.
+
 The status header shows the last capture, next scheduled capture, pending files
 and bytes, baseline progress, and stale-source warnings. Use **Capture Usage**
 when you want current data immediately.

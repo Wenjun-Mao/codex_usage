@@ -177,7 +177,17 @@ pub fn groups(
         if let Some(p) = prior
             && p.generation.is_some()
         {
-            g.stage = restoring(p, h.inventory) || p.pending || p.legacy;
+            // A reinstated plaintext file cannot inherit the compressed
+            // file's inode. Require a complete replay with its opening proof.
+            let reinstated = p
+                .state
+                .as_ref()
+                .is_some_and(|st| st.history_opening_usage.is_some())
+                && (p.missing
+                    || p.inode != s.stamp.inode
+                    || p.device != s.stamp.device
+                    || p.error == "paginated_history_source_unavailable");
+            g.stage = restoring(p, h.inventory) || p.pending || p.legacy || reinstated;
             if p.legacy && g.issue.is_none() {
                 let cost = schedule::guard_bytes(p.guards.offset)
                     + s.stamp.size.min(crate::inventory::WINDOW);

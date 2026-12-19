@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 3.1.1 - 2026-12-19
+
+- Restore output-speed samples when a long tool result crosses a capture
+  boundary. Keep timing aligned with verified usage across restarts.
+- Recover missing usage from supported compressed Codex history pages.
+  Verify the opening counter and existing events before replacing a gap;
+  keep the last verified totals when the evidence is incomplete.
+- Record a short, local failure category and link the next capture to the
+  failed attempt without storing raw errors in the diagnostic.
+
 ## 3.1.0 - 2026-12-18
 
 - Keep the full Usage report in one view. Collect warnings at the bottom

@@ -5,7 +5,6 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn meta(db: &Connection, key: &str) -> Result<Option<String>> {
@@ -107,7 +106,7 @@ fn python_cursor(db: &Connection, s: &Source) -> Result<Option<Cursor>> {
         params![s.key,s.size as i64,s.records,s.head,s.boundary,s.device.to_string(),s.inode.to_string()],|r|Ok(Cursor{
             byte_offset:s.size,next_record_index:s.records,next_candidate_index:r.get(2)?,
             source_device:s.device,source_inode:s.inode,head_sha256:s.head.clone(),boundary_sha256:s.boundary.clone(),
-            session_id:r.get(1)?,state_json:r.get(0)?
+            session_id:r.get(1)?,state_json:r.get(0)?,replay:None
         })).optional()?;
     let Some(mut cp) = cp else { return Ok(None) };
     let Some(state) = Session::restore(&cp.state_json) else {
@@ -156,7 +155,7 @@ pub fn adopt(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn clear_old_cache(db: &Connection, s: &Source) -> Result<()> {
+pub fn clear_old_cache(db: &Connection, s: &Source) -> Result<()> {
     for table in [
         "speed_cache_facts",
         "speed_cache_uncertain_tools",
@@ -273,14 +272,4 @@ pub fn pending(db: &Connection) -> Result<Vec<Job>> {
         }
     }
     Ok(jobs)
-}
-
-pub fn opening_gap(db: &Connection, s: &Source) -> Result<bool> {
-    let state: Option<String> = db
-        .prepare_cached("SELECT state_json FROM parser_checkpoints WHERE file_key=?")?
-        .query_row([&s.key], |r| r.get(0))
-        .optional()?;
-    Ok(state
-        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
-        .is_some_and(|v| v["history_gap_ordinal"].is_u64()))
 }

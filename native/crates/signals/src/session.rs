@@ -1,12 +1,13 @@
 use crate::{
     encoding::{iso, text, time},
     images::{Changes, Operation},
+    opening::Opening,
     projection::Projection,
     timing::{Evidence, KEYS, Record, Timing, Usage, counts},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::PathBuf;
 
 #[derive(Default, Serialize, Deserialize, Debug)]
 #[serde(default)]
@@ -111,17 +112,17 @@ pub struct Session {
     root_session_is_fork: bool,
     root_inline_replay_possible: bool,
     subagent_own_activity_started: bool,
-    current_model: String,
+    pub current_model: String,
     pub current_turn_id: String,
     current_effort: String,
-    previous_usage: Option<Value>,
+    pub previous_usage: Option<Value>,
     pub image_capture: Vec<Operation>,
     pub speed_state: Timing,
     pub row_drain: Drain,
     pub history_dependencies: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    history_gap_ordinal: Option<u64>,
-    history_boundary_digest: Option<String>,
+    pub history_gap_ordinal: Option<u64>,
+    pub history_boundary_digest: Option<String>,
     history_baseline_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     awaiting_page: Option<u64>,
@@ -131,12 +132,14 @@ pub struct Session {
 pub struct Output {
     pub speed: Evidence,
     pub images: Changes,
+    pub headers: usize,
 }
 
-pub struct Context<'a> {
-    pub home: &'a Path,
-    pub stem: &'a str,
-    pub opening_gap: bool,
+pub struct Context {
+    pub home: PathBuf,
+    pub stem: String,
+    pub images: bool,
+    pub opening: Opening,
     pub first: Option<(String, Usage)>,
 }
 
@@ -203,9 +206,10 @@ impl Session {
         );
         match outer {
             "session_meta" => {
-                self.metadata = Metadata::parse(row, ctx.stem);
+                out.headers += 1;
+                self.metadata = Metadata::parse(row, &ctx.stem);
                 if self.root_metadata.is_none() {
-                    self.root_metadata = Some(Metadata::parse(row, ctx.stem));
+                    self.root_metadata = Some(Metadata::parse(row, &ctx.stem));
                     self.root_session_id = self.metadata.session_id.clone();
                     self.root_session_is_fork = !self.metadata.forked_from_id.is_empty();
                     self.root_inline_replay_possible = p["history_mode"] != "paginated"
@@ -216,9 +220,12 @@ impl Session {
                     if let Some(base) = &self.metadata.history_base {
                         self.history_dependencies.push(base.clone());
                         let ord = base["end_ordinal_exclusive"].as_u64();
-                        if ctx.opening_gap {
+                        if ctx.opening.gap() {
                             self.history_gap_ordinal = ord;
                             self.history_boundary_digest = None
+                        } else if let Opening::Verified(seed) = &ctx.opening {
+                            self.previous_usage = Some(seed.usage.clone());
+                            self.history_boundary_digest = Some(seed.digest.clone());
                         } else {
                             self.awaiting_page = ord
                         }
@@ -251,8 +258,8 @@ impl Session {
             "event_msg" if kind == "token_count" && p["info"].is_object() => {
                 self.counter(row, ctx, index, out)
             }
-            "response_item" | "event_msg" => self.image(
-                ctx.home,
+            "response_item" | "event_msg" if ctx.images => self.image(
+                &ctx.home,
                 row,
                 &time(&row["timestamp"]).map(iso).unwrap_or_default(),
                 &mut out.images,

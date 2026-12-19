@@ -58,7 +58,11 @@ pub fn parse(
     allow_gap: bool,
     guard_replay: bool,
 ) -> Result<Parsed> {
-    let mut reader = Reader::new(s, start, history.quantum)?;
+    let mut reader = match &history.projection {
+        Some(p) => Reader::bounded(s, p.input.duplicate()?, start, history.quantum)?,
+        None => Reader::new(s, start, history.quantum)?,
+    };
+    reader.keep_skipped = history.projection.is_some();
     let mut offset = start;
     let mut records = Vec::new();
     let home = s.dir.parent().context("missing sessions parent")?;
@@ -83,8 +87,13 @@ pub fn parse(
         let row = reader.next(&mut history.bytes, drain, rebound.is_some());
         history.primary += history.bytes - before;
         let row = row?;
+        if !matches!(row, Row::Pending)
+            && let Some(p) = &mut history.projection
+        {
+            p.timing.observe(reader.bytes())?;
+        }
         if !drain && matches!(&row, Row::Skip | Row::Drain) {
-            images.prefix(home, reader.bytes(), &state)?;
+            images.prefix(home, reader.prefix(), &state)?;
         }
         match row {
             Row::Pending => break,
@@ -97,6 +106,7 @@ pub fn parse(
                 state.row_drain = json!({});
             }
             Row::Malformed => {
+                ensure!(history.archive.is_none(), "unreadable archive record");
                 if rebound.is_some() {
                     if records.is_empty() {
                         bail!(CONFLICT)
@@ -132,6 +142,10 @@ pub fn parse(
                 let p = &row["payload"];
                 match row["type"].as_str() {
                     Some("session_meta") => {
+                        ensure!(
+                            history.archive.is_none() || state.root_metadata.is_none(),
+                            "archive owner changed"
+                        );
                         state.metadata = Metadata::parse(&row, s)?;
                         project = None;
                         if state.root_metadata.is_none() {
@@ -192,6 +206,9 @@ pub fn parse(
                     }
                     Some("event_msg") if p["type"] == "token_count" => {
                         let raw = &p["info"]["total_token_usage"];
+                        if let Some(p) = &mut history.projection {
+                            crate::archive::verify_counter(p, &state, &row, stamp.is_some())?;
+                        }
                         let delta = if rebound.is_some() || raw.is_null() {
                             delta
                         } else {
@@ -202,15 +219,16 @@ pub fn parse(
                             && !replay(&state, prior)
                         {
                             let m = &state.metadata;
-                            let project = project
-                                .get_or_insert_with(|| {
-                                    Project::from_metadata(m, Some(&s.project_root))
-                                })
-                                .clone();
+                            let project = project.get_or_insert_with(|| {
+                                Project::from_metadata(m, Some(&s.project_root))
+                            });
+                            if let Some(p) = &mut history.projection {
+                                p.reserve_record(&state, project)?;
+                            }
                             records.push(Record {
                                 time,
                                 usage,
-                                project,
+                                project: project.clone(),
                                 task: m.session_id.clone(),
                                 parent: m.parent_thread_id.clone(),
                                 role: if m.is_subagent { "subagent" } else { "root" }.into(),
@@ -230,7 +248,9 @@ pub fn parse(
         }
         offset = reader.position;
     }
-    reader.check(s)?;
+    if history.projection.is_none() {
+        reader.check(s)?;
+    }
     // A rejected complete row is blocked on corrected evidence. Only
     // exhausting our own slice makes the suffix automatically resumable.
     let more = !conflict && reader.end() < s.stamp.size && reader.position == reader.end();
@@ -241,7 +261,11 @@ pub fn parse(
             crate::schedule::DEFER
         })
     }
-    let guards = s.windows(offset, &mut history.bytes)?.guards(offset);
+    let guards = match &mut history.projection {
+        Some(p) => p.input.windows(offset, &mut history.bytes)?,
+        None => s.windows(offset, &mut history.bytes)?,
+    }
+    .guards(offset);
     state.image_capture = images.pending()?;
     Ok(Parsed {
         images,

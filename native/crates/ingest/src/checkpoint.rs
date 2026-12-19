@@ -319,7 +319,7 @@ pub fn verify_restoration(
     db: &Connection,
     key: &str,
     mut replay: impl Iterator<Item = Result<crate::parser::Record>>,
-) -> Result<()> {
+) -> Result<usize> {
     let mut q = db.prepare(
         "select timestamp, timestamp_us, session_id, turn_id, model, effort, collaboration_mode,
          project_key, project_aliases_json, cwd, git_repository_url, git_branch, parent_thread_id,
@@ -369,5 +369,5 @@ pub fn verify_restoration(
         pair[0] = pair[1].take();
         pair[1] = replay.next().transpose()?;
     }
-    Ok(())
+    Ok(offsets[0])
 }

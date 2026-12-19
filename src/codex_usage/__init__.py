@@ -1,3 +1,3 @@
 """Private capture and ledger core for the Codex Usage VS Code companion."""
 
-__version__ = "3.1.0"
+__version__ = "3.1.1"

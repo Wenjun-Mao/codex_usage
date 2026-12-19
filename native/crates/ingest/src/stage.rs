@@ -203,6 +203,19 @@ pub fn slice(
     old: &Saved,
     h: &mut History<'_>,
 ) -> Result<Option<Work>> {
+    prepare(db, key, g, old, h, None)
+}
+
+/// A private, fully replayed archive must pass the ordinary retirement,
+/// ownership, normalized event, and image checks before publication.
+pub(crate) fn prepare(
+    db: &Connection,
+    key: &str,
+    g: &Group,
+    old: &Saved,
+    h: &mut History<'_>,
+    replay: Option<Parsed>,
+) -> Result<Option<Work>> {
     let source = &h.inventory.files[g.files[0]];
     let epoch = invalidate::epoch(db, key)?;
     checkpoint::verify(db, key, old, true)?;
@@ -214,7 +227,14 @@ pub fn slice(
     let origin = sha(serde_json::to_vec(&(
         // Never resume chunks from a different image authority or a writer
         // that recorded final deltas without the invocation/result proof.
-        ("image-batch-v3", images.fingerprint()),
+        (
+            if replay.is_some() {
+                "archive-v1"
+            } else {
+                "image-batch-v3"
+            },
+            images.fingerprint(),
+        ),
         key,
         &old.path,
         old.device,
@@ -247,6 +267,7 @@ pub fn slice(
     let mut start = 0;
     let mut state = State::initial(source);
     if let Some(raw) = previous {
+        ensure!(replay.is_none(), INVALID);
         let (digest, data): (String, String) = serde_json::from_str(&raw)?;
         ensure!(sha(&data) == digest, INVALID);
         let c: Cursor = serde_json::from_str(&data)?;
@@ -277,7 +298,15 @@ pub fn slice(
         .state
         .as_ref()
         .is_some_and(|s| s.rebound_ordinal.is_some());
-    let parsed = parse(source, h, state, start, false, rebound)?;
+    let parsed = if let Some(parsed) = replay {
+        ensure!(
+            !rebound && !parsed.more && parsed.guards.offset == source.stamp.size,
+            INVALID
+        );
+        parsed
+    } else {
+        parse(source, h, state, start, false, rebound)?
+    };
     ensure!(!parsed.conflict, crate::counters::CONFLICT);
     ensure!(parsed.guards.offset > start, STALE);
     let root = parsed.state.root_metadata.as_ref().context(INVALID)?;

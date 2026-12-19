@@ -21,10 +21,13 @@
 //!    Ingest owns the revision and commit.
 //!
 //! Call [recover] separately, after language publication, outside a transaction.
+mod alignment;
+mod archive;
 mod backfill;
 mod encoding;
 mod images;
 mod inventory;
+mod opening;
 mod projection;
 mod recovery;
 mod rows;
@@ -39,6 +42,7 @@ use serde_json::{Value, json};
 use source::Stats;
 use std::path::Path;
 
+pub use archive::ArchiveTiming;
 pub use backfill::image_status;
 pub use images::{ImageBatch, ImageReplay, VerifiedPrefix, verified_prefix};
 

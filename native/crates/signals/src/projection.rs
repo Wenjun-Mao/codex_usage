@@ -87,6 +87,10 @@ impl Projection {
             && self.token.is_none()
     }
 
+    pub fn interrupted(&self) -> bool {
+        !self.error && !self.done && !self.stack.is_empty()
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) {
         if self.error {
             return;

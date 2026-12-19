@@ -1,4 +1,6 @@
 mod common;
+#[path = "../crates/ingest/tests/common/archive.rs"]
+mod compressed;
 #[path = "scenarios/contention.rs"]
 mod contention;
 use anyhow::Result;
@@ -28,6 +30,74 @@ fn action(v: &Value) -> String {
         "{REPORT}&allowance_action={}",
         utf8_percent_encode(&v.to_string(), NON_ALPHANUMERIC)
     )
+}
+
+#[test]
+fn running_collector_repairs_only_the_gap_then_serves_it_after_restart() -> Result<()> {
+    let p = Profile::new()?;
+    let opening = format!("{}\n{}\n", header(None), token(1, 100));
+    let exact = |ord, total, last| {
+        let mut v = token(ord, total);
+        v["payload"]["info"]["last_token_usage"] =
+            token(ord, last)["payload"]["info"]["total_token_usage"].clone();
+        v
+    };
+    fs::write(p.file(false), &opening)?;
+    let packed = compressed::archive(&p.file(false));
+    fs::write(
+        p.file(true),
+        format!(
+            "{}\n{}\n{}\n{}\n",
+            header(Some(opening.len())),
+            turn(3, "gpt-6.3-astra"),
+            exact(4, 120, 20),
+            exact(5, 150, 30)
+        ),
+    )?;
+    let server = p.start()?;
+    assert_eq!(p.total()?, 30);
+    let report = server.get(REPORT)?;
+    let issued = action(&report["allowance_navigation"]["actions"][0]);
+    assert!(
+        report["html"]
+            .as_str()
+            .unwrap()
+            .contains("Missing opening history")
+    );
+    let csv_before = server.get("/v1/agent-activity?range=all")?;
+    let started = std::time::Instant::now();
+    loop {
+        let capture = server.post("/v1/capture", json!({}))?;
+        assert_eq!(capture["outcome"], "success");
+        if capture["stats"]["archive_recovery"] != "pending" {
+            assert_eq!(
+                capture["stats"]["archive_recovery"]["added"], 1,
+                "{capture}"
+            );
+            assert_eq!(capture["status"]["coverage"]["history_gap_sources"], 0);
+            break;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(p.total()?, 50);
+    assert_eq!(server.request(&issued, None)?.0, 409);
+    let repaired = server.get(REPORT)?;
+    assert!(
+        !repaired["html"]
+            .as_str()
+            .unwrap()
+            .contains("Missing opening history")
+    );
+    let csv = server.get("/v1/agent-activity?range=all")?;
+    assert_ne!(csv, csv_before);
+    server.stop()?;
+    let restarted = p.start()?;
+    assert_eq!(restarted.get("/v1/agent-activity?range=all")?, csv);
+    assert_eq!(p.total()?, 50);
+    assert!(packed.is_file() && !p.file(false).exists());
+    restarted.stop()?;
+    Ok(())
 }
 
 #[test]

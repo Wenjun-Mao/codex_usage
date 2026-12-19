@@ -11,8 +11,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const WINDOW: u64 = 64 * 1024;
+pub const WINDOW: u64 = 64 * 1024;
 pub const SLICE: u64 = 16 * 1024 * 1024;
+
+mod interrupted;
 
 #[cfg(unix)]
 pub fn open_file(home: &Path, path: &Path) -> Result<File> {
@@ -104,6 +106,8 @@ pub struct Cursor {
     pub boundary_sha256: String,
     pub session_id: String,
     pub state_json: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -201,6 +205,27 @@ impl Source {
         Ok(stamp)
     }
 
+    fn resume(&self, file: &mut File, cp: &Cursor, stats: &mut Stats) -> Result<Session> {
+        ensure!(
+            cp.byte_offset <= self.size
+                && cp.source_device == self.device
+                && cp.source_inode == self.inode
+                && (0..=self.records).contains(&cp.next_record_index),
+            "invalid signal checkpoint"
+        );
+        let (head, tail) = hashes(file, cp.byte_offset, stats)?;
+        ensure!(
+            head == cp.head_sha256 && tail == cp.boundary_sha256,
+            "signal prefix changed"
+        );
+        let state = Session::restore(&cp.state_json).context("invalid parser state")?;
+        ensure!(
+            !cp.session_id.is_empty() && cp.session_id == state.task(),
+            "invalid checkpoint task"
+        );
+        Ok(state)
+    }
+
     pub fn read(
         &self,
         ctx: &Context,
@@ -211,30 +236,13 @@ impl Source {
         if self.missing {
             return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
         }
-        let mut file = self.open(ctx.home, stats)?;
+        let mut file = self.open(&ctx.home, stats)?;
         let opened = self.verify(&mut file, stats)?;
         let (mut session, start, mut index) = if let Some(cp) = prior {
-            ensure!(
-                cp.byte_offset <= self.size
-                    && cp.source_device == opened.device
-                    && cp.source_inode == opened.inode
-                    && cp.next_record_index >= 0
-                    && cp.next_record_index <= self.records,
-                "invalid signal checkpoint"
-            );
-            let (head, tail) = hashes(&mut file, cp.byte_offset, stats)?;
-            ensure!(
-                head == cp.head_sha256 && tail == cp.boundary_sha256,
-                "signal prefix changed"
-            );
-            let state = Session::restore(&cp.state_json).context("invalid parser state")?;
-            ensure!(
-                !cp.session_id.is_empty() && cp.session_id == state.task(),
-                "invalid checkpoint task"
-            );
+            let state = self.resume(&mut file, cp, stats)?;
             (state, cp.byte_offset, cp.next_record_index)
         } else {
-            (Session::initial(ctx.stem), 0, 0)
+            (Session::initial(&ctx.stem), 0, 0)
         };
         let n = (self.size - start).min(limit);
         let bytes = read_at(&mut file, start, n, stats)?;
@@ -248,6 +256,7 @@ impl Source {
                 &mut index,
                 &mut output,
             )? as u64;
+        ctx.opening.check(&session)?;
         let (head_sha256, boundary_sha256) = hashes(&mut file, end, stats)?;
         let cursor = Cursor {
             byte_offset: end,
@@ -259,6 +268,7 @@ impl Source {
             boundary_sha256,
             session_id: session.task().into(),
             state_json: serde_json::to_string(&session)?,
+            replay: None,
         };
         ensure!(stamp(&file)? == opened, "signal source changed during read");
         Ok(Parsed {

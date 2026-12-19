@@ -15,7 +15,7 @@ pub struct Collector {
     reports: Mutex<Dashboard>,
     companion: Companion,
     storage: Jobs,
-    writer: Mutex<capture::Audit>,
+    writer: Mutex<capture::Writer>,
 }
 
 impl Collector {
@@ -92,11 +92,11 @@ impl Backend for Collector {
         let now = Utc::now();
         match r.path.as_str() {
             "/v1/capture" => {
-                let mut audit = self
+                let mut writer = self
                     .writer
                     .lock()
                     .map_err(|_| ApiError::unavailable("writer interrupted"))?;
-                capture::run(&path, &r, &self.profile, &mut audit)
+                capture::run(&path, &r, &self.profile, &mut writer)
             }
             "/v1/report" => {
                 let mut dashboard = self

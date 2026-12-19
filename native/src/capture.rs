@@ -1,5 +1,9 @@
 //! One scheduled or manual capture. Hold parser ownership across the operation,
 //! but never hold SQLite locks during an app-server RPC or audit file write.
+mod diagnostics;
+#[cfg(test)]
+mod tests;
+
 use crate::profile::Profile;
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
@@ -12,6 +16,12 @@ use std::{
     time::Instant,
 };
 use usage_agent::Request;
+
+#[derive(Default)]
+pub(crate) struct Writer {
+    audit: Audit,
+    archive: usage_ingest::ArchiveRecovery,
+}
 
 /// The CLI grants one new file. Later manual captures may replace only
 /// this collector's own immediately preceding audit, never arbitrary data.
@@ -64,7 +74,7 @@ impl<'a> Capture<'a> {
         path: &Path,
         r: &Request,
         guard: &Profile,
-        output: &mut Audit,
+        writer: &mut Writer,
     ) -> Result<()> {
         self.step = "quota probe";
         let probe = guard.probe(&r.home)?;
@@ -83,14 +93,29 @@ impl<'a> Capture<'a> {
             .as_bool()
             .unwrap_or(true);
         self.step = "usage ingestion";
+        let project_root = guard.project_root(&r.home)?;
         self.stats = usage_ingest::capture_scoped(
             &mut db,
             &r.home,
-            &guard.project_root(&r.home)?,
+            &project_root,
             auto,
             Default::default(),
             &preferred,
         )?;
+        // A rejected archive does not invalidate the committed live capture.
+        // No additional quota probes, watcher events or baseline flights.
+        match writer.archive.advance(&mut db, &r.home, &project_root) {
+            Ok(Some(n)) => {
+                self.stats["rebuilt_files"] =
+                    json!(self.stats["rebuilt_files"].as_u64().unwrap_or(0) + 1);
+                self.stats["archive_recovery"] = json!({"added":n});
+            }
+            Ok(None) if writer.archive.pending() => {
+                self.stats["archive_recovery"] = json!("pending")
+            }
+            Err(_) => self.stats["archive_recovery"] = json!("unverified"),
+            Ok(None) => {}
+        }
         if let Some(name) = r.body["audit_path"].as_str() {
             self.step = "capture audit";
             let audit = Path::new(name);
@@ -99,7 +124,7 @@ impl<'a> Capture<'a> {
                 !audit.starts_with(&r.home),
                 "capture audit must be separate from home"
             );
-            write_audit(output, audit, self.run_id, &self.stats)?;
+            write_audit(&mut writer.audit, audit, self.run_id, &self.stats)?;
         }
         self.step = "image and speed recovery";
         self.speed = usage_signals::recover(&mut db, &r.home)?;
@@ -109,9 +134,17 @@ impl<'a> Capture<'a> {
         Ok(())
     }
 
-    fn finish(mut self, path: &Path, ok: bool, started: Instant) -> Result<Value> {
+    fn finish(mut self, path: &Path, result: Result<()>, started: Instant) -> Result<Value> {
         let mut db = self.db(path)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ok = result.is_ok();
+        let stats_json = diagnostics::stored_stats(
+            &tx,
+            self.run_id,
+            &self.stats,
+            self.step,
+            result.as_ref().err(),
+        )?;
         let outcome = if ok { "success" } else { "failed" };
         let error = if ok {
             String::new()
@@ -132,7 +165,7 @@ impl<'a> Capture<'a> {
                 read("pending_files"),
                 read("pending_bytes"),
                 read("source_bytes_read"),
-                self.stats.to_string(),
+                stats_json,
                 error,
                 self.run_id
             ],
@@ -154,24 +187,25 @@ impl<'a> Capture<'a> {
     }
 }
 
-pub fn run(path: &Path, r: &Request, guard: &Profile, audit: &mut Audit) -> Result<Value> {
+pub fn run(path: &Path, r: &Request, guard: &Profile, writer: &mut Writer) -> Result<Value> {
     let started = Instant::now();
     let _refresh = usage_ledger::try_lock_refresh(path)?;
     let kind = r.body["request_kind"]
         .as_str()
         .context("capture kind required")?;
     let mut c = Capture::begin(path, kind)?;
-    let result = c.execute(path, r, guard, audit);
-    if let Err(error) = &result {
-        // Don't expose paths, SQL or job state via the API.
-        if !guard.managed() && std::env::var_os("CODEX_USAGE_TEST_TRACE").is_some() {
-            eprintln!("capture failed at {}: {error:#}", c.step);
-        }
+    let result = c.execute(path, r, guard, writer);
+    if let Err(error) = &result
+        && !guard.managed()
+        && std::env::var_os("CODEX_USAGE_TEST_TRACE").is_some()
+    {
+        let reason = diagnostics::reason(error);
+        eprintln!("capture failed at {}: {reason}", c.step);
     }
     // A failed probe or ingestion can coincide with a home replacement.
     // Leave the original run for interrupted-run recovery in that case.
     guard.check_home(&r.home)?;
-    c.finish(path, result.is_ok(), started)
+    c.finish(path, result, started)
 }
 
 fn write_audit(output: &mut Audit, path: &Path, run: i64, stats: &Value) -> Result<()> {

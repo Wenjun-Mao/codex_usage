@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "3.1.0"
+version = "3.1.1"
 edition = "2024"
 rust-version = "1.89"
 publish = false
@@ -26,6 +26,7 @@ jiff = "0.2"
 libc = "0.2"
 percent-encoding = "2"
 regex = "1"
+ruzstd = "0.9.1"
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "cache", "backup", "functions", "serde_json"] }
 rustc-hash = "2"
 serde = { version = "1.0", features = ["derive"] }
@@ -104,6 +105,7 @@ usage-signals.workspace = true
 
 [dev-dependencies]
 hex.workspace = true
+ruzstd.workspace = true
 
 [[bin]]
 name = "codex-usage-agent"

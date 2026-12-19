@@ -270,7 +270,7 @@ impl Queue {
                     .insert(id, "AppendCheckpointMismatch".into());
                 break;
             }
-            store::publish(db, &source.key, source.generation, &parsed.output.images)?;
+            store::recover(db, &source.key, source.generation, &parsed.output.images)?;
             self.state.next_service_order = self.state.next_service_order.saturating_add(1);
             if parsed.cursor.byte_offset >= source.size
                 && source.path.metadata().is_ok_and(|m| m.len() == source.size)

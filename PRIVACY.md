@@ -6,6 +6,9 @@ model/API calls.
 ## Data Read Locally
 
 - Active and archived Codex task JSONLs under the selected `CODEX_HOME`.
+- Referenced `.jsonl.zst` pages in those same directories when recovering a
+  known history gap. The collector decodes them locally in memory, without
+  creating uncompressed task files.
 - Codex task/project metadata needed for project identity and transition evidence.
 - Existing schema-8 Codex Usage caches selected during first-run migration.
 - Companion settings such as active Codex home, capture interval, theme,
@@ -22,6 +25,9 @@ files or diagnostic logs without reviewing them.
   `CODEX_HOME/.codex-usage/usage-ledger.sqlite3`, including captured usage and
   retained history for source files that later disappear.
 - A separate disposable Task Storage diagnostics database.
+- Capture failure categories and the previous failed capture's local run
+  number in the ledger. These diagnostics do not include source names,
+  task text or raw exceptions.
 - The owner-local authenticated collector descriptor, lock, logs, rebuild
   staging, migration audit, and settings.
 - No new OS background service. A legacy Codex Usage LaunchAgent or Windows

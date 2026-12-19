@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "native/Cargo.lock"
 NOTICES = ROOT / "extensions/vscode/THIRD_PARTY_NOTICES.txt"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
-REVIEWED_SHA256 = "06647414e16c0b32e6efedb65a4edcbf2d1d5962499690c2ded4041f401c58eb"
+REVIEWED_SHA256 = "6bf54828adc73a207571e28d8919db6b1c558df937649d594d58a6c2ec2922fb"
 TITLE = """Codex Usage - native collector third-party notices
 
 This inventory covers the complete crates.io dependency set in native/Cargo.lock,

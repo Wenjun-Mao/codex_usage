@@ -193,6 +193,13 @@ work and resets the next interval after success. Usage refreshes automatically
 and has no separate reload icon. Task Storage retains its reload icon, and
 **Reload Current View** remains available in the Command Palette without capture.
 
+If a known gap depends on a compressed history page, a background reader
+can check the relevant local `.jsonl.zst` files. Keep VS Code open: a later
+capture applies only verified repairs. The collector never unpacks task
+files to disk or counts a cumulative opening balance as a new response.
+When the records cannot be reconciled, the existing verified usage stays
+in the ledger and the gap remains visible.
+
 Deleted source tasks remain in historical totals only after their latest usage
 was captured. Run **Capture Usage** before deleting. Codex Usage cannot restore a
 deleted task.

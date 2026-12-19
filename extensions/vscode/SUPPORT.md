@@ -9,6 +9,10 @@ Usage** Output channel text. If Plan Allowance differs from the Codex app,
 include the meter's reading label, local observation time, and redacted probe
 diagnostic.
 
+For a capture failure, note whether the next scheduled or manual capture
+succeeded. Keep compressed history pages in place and never attach them
+to an issue. A verified history repair may take several captures.
+
 Task Transfer was retired in 2.13.0. Existing chats and transfer files remain
 untouched. Codex native handoff supports connected hosts with matching saved Git
 projects, not offline recovery.

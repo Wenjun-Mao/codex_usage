@@ -5,7 +5,7 @@ including build, test and platform-specific dependencies. Not every package
 is linked into every executable. Identical notice texts are shared below.
 Package sources: https://crates.io/crates/<name>/<version>
 
-Registry inventory (167 packages) SHA-256: 6be84ec6364893ef79fc99ae123f5620eb56f2b6800c91e9adb8b594ec3eead0
+Registry inventory (169 packages) SHA-256: eade20a0c86e9a7bfb25a2b6eb8d3459b700418cde1787b5fa211e0c4d1a74d2
 
 Package version | Declared license | Selected license | Notice references
 adler2 2.0.1 | 0BSD OR MIT OR Apache-2.0 | MIT | [001]
@@ -113,58 +113,60 @@ rusqlite 0.43.0 | MIT | MIT | [053]
 rustc-hash 2.1.5 | Apache-2.0 OR MIT | MIT | [001]
 rustix 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | MIT | [001] [071]
 rustversion 1.0.23 | MIT OR Apache-2.0 | MIT | [001]
-ryu 1.0.23 | Apache-2.0 OR BSL-1.0 | BSL-1.0 | [072]
-same-file 1.0.6 | Unlicense/MIT | MIT | [073] [003]
+ruzstd 0.9.1 | MIT | MIT | [072]
+ryu 1.0.23 | Apache-2.0 OR BSL-1.0 | BSL-1.0 | [073]
+same-file 1.0.6 | Unlicense/MIT | MIT | [074] [003]
 serde 1.0.230 | MIT OR Apache-2.0 | MIT | [001]
 serde_core 1.0.230 | MIT OR Apache-2.0 | MIT | [001]
 serde_derive 1.0.230 | MIT OR Apache-2.0 | MIT | [001]
 serde_json 1.0.157 | MIT OR Apache-2.0 | MIT | [001]
-sha2 0.10.9 | MIT OR Apache-2.0 | MIT | [074]
-shlex 2.0.1 | MIT OR Apache-2.0 | MIT | [075] [076]
-signal-hook 0.4.6 | MIT OR Apache-2.0 | MIT | [077]
-signal-hook-registry 1.4.9 | MIT OR Apache-2.0 | MIT | [077]
-simd-adler32 0.3.10 | MIT | MIT | [078]
-siphasher 1.0.5 | MIT OR Apache-2.0 | MIT | [079] [080]
-smallvec 1.16.6 | MIT OR Apache-2.0 | MIT | [081]
-stable_deref_trait 1.2.1 | MIT OR Apache-2.0 | MIT | [082] [083]
-strsim 0.11.1 | MIT | MIT | [084]
-subtle 2.6.1 | BSD-3-Clause | BSD-3-Clause | [085]
+sha2 0.10.9 | MIT OR Apache-2.0 | MIT | [075]
+shlex 2.0.1 | MIT OR Apache-2.0 | MIT | [076] [077]
+signal-hook 0.4.6 | MIT OR Apache-2.0 | MIT | [078]
+signal-hook-registry 1.4.9 | MIT OR Apache-2.0 | MIT | [078]
+simd-adler32 0.3.10 | MIT | MIT | [079]
+siphasher 1.0.5 | MIT OR Apache-2.0 | MIT | [080] [081]
+smallvec 1.16.6 | MIT OR Apache-2.0 | MIT | [082]
+stable_deref_trait 1.2.1 | MIT OR Apache-2.0 | MIT | [083] [084]
+strsim 0.11.1 | MIT | MIT | [085]
+subtle 2.6.1 | BSD-3-Clause | BSD-3-Clause | [086]
 syn 2.0.119 | MIT OR Apache-2.0 | MIT | [001]
 syn 3.0.10 | MIT OR Apache-2.0 | MIT | [001]
-synstructure 0.14.0 | MIT | MIT | [086]
-tempfile 3.27.0 | MIT OR Apache-2.0 | MIT | [087]
-time 0.3.55 | MIT OR Apache-2.0 | MIT | [088]
-time-core 0.1.9 | MIT OR Apache-2.0 | MIT | [088]
-time-macros 0.2.32 | MIT OR Apache-2.0 | MIT | [088]
+synstructure 0.14.0 | MIT | MIT | [087]
+tempfile 3.27.0 | MIT OR Apache-2.0 | MIT | [088]
+time 0.3.55 | MIT OR Apache-2.0 | MIT | [089]
+time-core 0.1.9 | MIT OR Apache-2.0 | MIT | [089]
+time-macros 0.2.32 | MIT OR Apache-2.0 | MIT | [089]
 tinystr 0.8.5 | Unicode-3.0 | Unicode-3.0 | [044]
-typenum 1.20.1 | MIT OR Apache-2.0 | MIT | [089]
-unicode-ident 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | MIT AND Unicode-3.0 | [001] [090]
-url 2.5.9 | MIT OR Apache-2.0 | MIT | [045] [091]
-utf8_iter 1.1.0 | Apache-2.0 OR MIT | MIT | [092] [093] [094]
-utf8parse 0.2.2 | Apache-2.0 OR MIT | MIT | [095]
-utf_types 1.0.0 | Apache-2.0 OR MIT | MIT | [092] [096] [094]
-uuid 1.29.3 | Apache-2.0 OR MIT | MIT | [097] [098]
-vcpkg 0.2.15 | MIT/Apache-2.0 | MIT | [099]
-version_check 0.9.5 | MIT/Apache-2.0 | MIT | [100]
+twox-hash 2.1.5 | MIT | MIT | [090]
+typenum 1.20.1 | MIT OR Apache-2.0 | MIT | [091]
+unicode-ident 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | MIT AND Unicode-3.0 | [001] [092]
+url 2.5.9 | MIT OR Apache-2.0 | MIT | [045] [093]
+utf8_iter 1.1.0 | Apache-2.0 OR MIT | MIT | [094] [095] [096]
+utf8parse 0.2.2 | Apache-2.0 OR MIT | MIT | [097]
+utf_types 1.0.0 | Apache-2.0 OR MIT | MIT | [094] [098] [096]
+uuid 1.29.3 | Apache-2.0 OR MIT | MIT | [099] [100]
+vcpkg 0.2.15 | MIT/Apache-2.0 | MIT | [101]
+version_check 0.9.5 | MIT/Apache-2.0 | MIT | [102]
 walkdir 2.5.1 | Unlicense/MIT | MIT | [002] [003]
 wasi 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | MIT | [001]
 wasm-bindgen 0.2.118 | MIT OR Apache-2.0 | MIT | [013]
 wasm-bindgen-macro 0.2.118 | MIT OR Apache-2.0 | MIT | [013]
 wasm-bindgen-macro-support 0.2.118 | MIT OR Apache-2.0 | MIT | [013]
 wasm-bindgen-shared 0.2.118 | MIT OR Apache-2.0 | MIT | [013]
-winapi 0.3.9 | MIT/Apache-2.0 | MIT | [101]
-winapi-i686-pc-windows-gnu 0.4.0 | MIT/Apache-2.0 | Apache-2.0 | [063] [102]
-winapi-util 0.1.11 | Unlicense OR MIT | MIT | [073] [003]
-winapi-x86_64-pc-windows-gnu 0.4.0 | MIT/Apache-2.0 | Apache-2.0 | [063] [102]
-windows-core 0.62.2 | MIT OR Apache-2.0 | MIT | [103]
-windows-implement 0.60.2 | MIT OR Apache-2.0 | MIT | [103]
-windows-interface 0.59.3 | MIT OR Apache-2.0 | MIT | [103]
-windows-link 0.101.0 | MIT OR Apache-2.0 | MIT | [103]
-windows-link 0.2.1 | MIT OR Apache-2.0 | MIT | [103]
-windows-result 0.4.1 | MIT OR Apache-2.0 | MIT | [103]
-windows-strings 0.5.1 | MIT OR Apache-2.0 | MIT | [103]
-windows-sys 0.101.0 | MIT OR Apache-2.0 | MIT | [103]
-windows-sys 0.61.2 | MIT OR Apache-2.0 | MIT | [103]
+winapi 0.3.9 | MIT/Apache-2.0 | MIT | [103]
+winapi-i686-pc-windows-gnu 0.4.0 | MIT/Apache-2.0 | Apache-2.0 | [063] [104]
+winapi-util 0.1.11 | Unlicense OR MIT | MIT | [074] [003]
+winapi-x86_64-pc-windows-gnu 0.4.0 | MIT/Apache-2.0 | Apache-2.0 | [063] [104]
+windows-core 0.62.2 | MIT OR Apache-2.0 | MIT | [105]
+windows-implement 0.60.2 | MIT OR Apache-2.0 | MIT | [105]
+windows-interface 0.59.3 | MIT OR Apache-2.0 | MIT | [105]
+windows-link 0.101.0 | MIT OR Apache-2.0 | MIT | [105]
+windows-link 0.2.1 | MIT OR Apache-2.0 | MIT | [105]
+windows-result 0.4.1 | MIT OR Apache-2.0 | MIT | [105]
+windows-strings 0.5.1 | MIT OR Apache-2.0 | MIT | [105]
+windows-sys 0.101.0 | MIT OR Apache-2.0 | MIT | [105]
+windows-sys 0.61.2 | MIT OR Apache-2.0 | MIT | [105]
 writeable 0.6.4 | Unicode-3.0 | Unicode-3.0 | [044]
 yoke 0.8.4 | Unicode-3.0 | Unicode-3.0 | [044]
 yoke-derive 0.8.4 | Unicode-3.0 | Unicode-3.0 | [044]
@@ -173,7 +175,7 @@ zerofrom-derive 0.1.8 | Unicode-3.0 | Unicode-3.0 | [044]
 zerotrie 0.2.5 | Unicode-3.0 | Unicode-3.0 | [044]
 zerovec 0.11.9 | Unicode-3.0 | Unicode-3.0 | [044]
 zerovec-derive 0.11.7 | Unicode-3.0 | Unicode-3.0 | [044]
-zlib-rs 0.6.10 | Zlib | Zlib | [104]
+zlib-rs 0.6.10 | Zlib | Zlib | [106]
 zmij 1.0.23 | MIT | MIT | [001]
 
 ----- [001] -----
@@ -2516,6 +2518,30 @@ at your option.
 
 ----- [072] -----
 
+MIT License
+
+Copyright (c) 2019 Moritz Borcherding
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- [073] -----
+
 Boost Software License - Version 1.0 - August 17th, 2003
 
 Permission is hereby granted, free of charge, to any person or organization
@@ -2540,7 +2566,7 @@ FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [073] -----
+----- [074] -----
 
 The MIT License (MIT)
 
@@ -2564,7 +2590,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
------ [074] -----
+----- [075] -----
 
 Copyright (c) 2006-2009 Graydon Hoare
 Copyright (c) 2009-2013 Mozilla Foundation
@@ -2594,7 +2620,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [075] -----
+----- [076] -----
 
 The MIT License (MIT)
 
@@ -2618,11 +2644,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
------ [076] -----
+----- [077] -----
 
 Copyright 2015 Nicholas Allegra (comex).
 
------ [077] -----
+----- [078] -----
 
 Copyright (c) 2017 tokio-jsonrpc developers
 
@@ -2650,7 +2676,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [078] -----
+----- [079] -----
 
 MIT License
 
@@ -2674,7 +2700,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ [079] -----
+----- [080] -----
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2694,7 +2720,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ [080] -----
+----- [081] -----
 
 Copyright 2012-2016 The Rust Project Developers.
 Copyright 2016-2026 Frank Denis.
@@ -2704,7 +2730,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
 option.
 
------ [081] -----
+----- [082] -----
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -2732,7 +2758,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [082] -----
+----- [083] -----
 
 Copyright (c) 2017 Robert Grosse
 
@@ -2760,11 +2786,11 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [083] -----
+----- [084] -----
 
 Copyright 2017 Robert Grosse
 
------ [084] -----
+----- [085] -----
 
 The MIT License (MIT)
 
@@ -2790,7 +2816,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ [085] -----
+----- [086] -----
 
 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
 Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
@@ -2822,7 +2848,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
------ [086] -----
+----- [087] -----
 
 Copyright 2016 Nika Layzell
 
@@ -2832,7 +2858,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
------ [087] -----
+----- [088] -----
 
 Copyright (c) 2015 Steven Allen
 
@@ -2860,7 +2886,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [088] -----
+----- [089] -----
 
 Copyright (c) Jacob Pratt et al.
 
@@ -2882,7 +2908,31 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ [089] -----
+----- [090] -----
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Jake Goulding
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- [091] -----
 
 The MIT License (MIT)
 
@@ -2906,7 +2956,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ [090] -----
+----- [092] -----
 
 UNICODE LICENSE V3
 
@@ -2948,11 +2998,11 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
------ [091] -----
+----- [093] -----
 
 Copyright 2013-2015 The rust-url developers.
 
------ [092] -----
+----- [094] -----
 
 Copyright Mozilla Foundation
 
@@ -2980,7 +3030,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [093] -----
+----- [095] -----
 
 Copyright Mozilla Foundation
 
@@ -3025,11 +3075,11 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 
------ [094] -----
+----- [096] -----
 
 Copyright Mozilla Foundation
 
------ [095] -----
+----- [097] -----
 
 Copyright (c) 2016 Joe Wilm
 
@@ -3057,7 +3107,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [096] -----
+----- [098] -----
 
 Copyright Mozilla Foundation
 
@@ -3080,7 +3130,7 @@ limitations under the Licenses.
 Test code is dedicated to the Public Domain when so designated (see
 the individual files for PD/CC0-dedicated sections).
 
------ [097] -----
+----- [099] -----
 
 Copyright (c) 2014 The Rust Project Developers
 Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
@@ -3109,12 +3159,12 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [098] -----
+----- [100] -----
 
 Copyright 2013-2014 The Rust Project Developers.
 Copyright 2018 The Uuid Project Developers.
 
------ [099] -----
+----- [101] -----
 
 Copyright (c) 2017 Jim McGrath
 
@@ -3142,7 +3192,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ [100] -----
+----- [102] -----
 
 The MIT License (MIT)
 Copyright (c) 2017-2018 Sergio Benitez
@@ -3164,7 +3214,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
------ [101] -----
+----- [103] -----
 
 Copyright (c) 2015-2018 The winapi-rs Developers
 
@@ -3186,11 +3236,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ [102] -----
+----- [104] -----
 
 Copyright © 2016 winapi-rs developers
 
------ [103] -----
+----- [105] -----
 
     MIT License
 
@@ -3214,7 +3264,7 @@ Copyright © 2016 winapi-rs developers
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
 
------ [104] -----
+----- [106] -----
 
 (C) 2024 Trifecta Tech Foundation
 

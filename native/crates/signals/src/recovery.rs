@@ -1,21 +1,15 @@
 use crate::{
+    alignment::{self, Mode},
     images, inventory,
     session::Context,
     settle,
     source::{Cursor, Parsed, Source, Stats},
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{io, path::Path};
 
-pub fn read(
-    db: &Connection,
-    home: &Path,
-    s: &Source,
-    cp: Option<&Cursor>,
-    stats: &mut Stats,
-    budget: u64,
-) -> Result<Result<Parsed>> {
+fn context(db: &Connection, home: &Path, s: &Source) -> Result<Context> {
     let first = db
         .prepare_cached(
             "SELECT timestamp,input_tokens,cached_input_tokens,cache_write_input_tokens,
@@ -36,16 +30,29 @@ pub fn read(
             ))
         })
         .optional()?;
-    let ctx = Context {
-        home,
+    Ok(Context {
+        home: home.to_owned(),
+        images: true,
         stem: s
             .path
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or_default(),
-        opening_gap: inventory::opening_gap(db, s)?,
+            .unwrap_or_default()
+            .to_owned(),
+        opening: crate::opening::load(db, s)?,
         first,
-    };
+    })
+}
+
+pub fn read(
+    db: &Connection,
+    home: &Path,
+    s: &Source,
+    cp: Option<&Cursor>,
+    stats: &mut Stats,
+    budget: u64,
+) -> Result<Result<Parsed>> {
+    let ctx = context(db, home, s)?;
     // Database errors roll back the publication. A bad source has a terminal
     // coverage reason and must not starve other sources in the queue.
     Ok(s.read(&ctx, cp, stats, budget))
@@ -64,6 +71,7 @@ fn failure(err: &anyhow::Error) -> &'static str {
 
 pub fn slice(db: &Connection, home: &Path, stats: &mut Stats, budget: u64) -> Result<bool> {
     let mut work = inventory::schedule(db)?;
+    alignment::queue(db, &mut work)?;
     if work.discovered {
         settle::touch(db)?;
         stats.changed = true
@@ -82,22 +90,28 @@ pub fn slice(db: &Connection, home: &Path, stats: &mut Stats, budget: u64) -> Re
     let mut ids = settle::Ids::new();
     for (i, job) in jobs.iter().enumerate() {
         let s = &job.source;
-        let cp = if job.checkpoint.is_empty() {
+        let (mut mode, raw) = alignment::checkpoint(db, job)?;
+        let cp = if raw.is_empty() {
             Ok(None)
         } else {
-            serde_json::from_str::<Cursor>(&job.checkpoint).map(Some)
+            serde_json::from_str::<Cursor>(&raw).map(Some)
         };
         let start = cp
             .as_ref()
             .ok()
             .and_then(|c| c.as_ref())
             .map_or(0, |c| c.byte_offset);
-        let bytes = s.size.saturating_sub(start);
+        let bytes = if mode == Mode::Rebuild {
+            budget
+        } else {
+            s.size.saturating_sub(start)
+        };
         // Fresh native captures lack inline parser signals. Batch only those
         // small files that fit the remainder, never a second history slice.
         let guards = 6 * s.size.min(64 * 1024) + 2 * start.min(64 * 1024);
         if i != 0
-            && (!job.native
+            && (mode != Mode::Ordinary
+                || !job.native
                 || bytes > remaining
                 || stats.source_bytes - initial_bytes + bytes + guards > budget + 640 * 1024)
         {
@@ -106,26 +120,71 @@ pub fn slice(db: &Connection, home: &Path, stats: &mut Stats, budget: u64) -> Re
         let limit = remaining;
         remaining = remaining.saturating_sub(bytes);
         stats.sources += 1;
-        let parsed = match cp {
-            Ok(cp) => read(db, home, s, cp.as_ref(), stats, limit)?,
-            Err(e) => Err(e.into()),
+        let parsed = match cp.map_err(anyhow::Error::from).and_then(|cp| {
+            alignment::verify(s, cp.as_ref(), mode)?;
+            Ok(cp)
+        }) {
+            Ok(Some(cp)) if mode == Mode::Rebuild => {
+                let mut ctx = context(db, home, s)?;
+                ctx.images = false;
+                let previous = alignment::preceding(db, s, &cp)?;
+                s.interrupted(&ctx, &cp, previous.as_deref(), stats, limit)
+                    .map(|(parsed, interrupted)| {
+                        if !interrupted {
+                            mode = Mode::Replay;
+                        }
+                        parsed
+                    })
+            }
+            Ok(cp) => {
+                let parsed = read(db, home, s, cp.as_ref(), stats, limit)?;
+                if mode == Mode::Replay
+                    && let Ok(p) = &parsed
+                    && (p.cursor.next_record_index > s.records
+                        || p.cursor.byte_offset == s.size
+                            && p.cursor.next_record_index != s.records
+                        || !settle::aligned(
+                            db,
+                            s.generation,
+                            cp.context("missing signal checkpoint")?.next_record_index,
+                            &p.output.speed,
+                        )?)
+                {
+                    Err(anyhow::anyhow!("signal replay disagreement"))
+                } else {
+                    parsed
+                }
+            }
+            Err(e) => Err(e),
         };
         let mut checkpoint = String::new();
         let (status, reason) = match parsed {
-            Ok(parsed) => {
+            Ok(mut parsed) => {
                 if inventory::source(db, s.generation)?.as_ref() != Some(s)
                     || s.recheck(home, &parsed, stats).is_err()
                 {
                     break;
                 }
-                let cursor = &parsed.cursor;
+                let cursor = &mut parsed.cursor;
+                if mode != Mode::Ordinary && cursor.byte_offset < s.size {
+                    alignment::seal(s, cursor)?;
+                    inventory::put(
+                        db,
+                        &inventory::cursor_key(s.generation),
+                        &serde_json::to_string(cursor)?,
+                    )?;
+                }
+                if mode == Mode::Rebuild {
+                    alignment::retract(db, s, cursor, &mut ids)?;
+                    accepted = true;
+                }
                 settle::cache(db, &s.key, &parsed.output.speed)?;
                 accepted |= settle::publish(db, &s.key, s.generation, &mut ids)?;
                 // Timing may be several slices behind the language writer.
                 // Its partial image state cannot supersede a settled call.
-                if !job.legacy && !images::coverage::installed(db, s)? {
+                if mode == Mode::Ordinary && !job.legacy && !images::coverage::installed(db, s)? {
                     image_changed |=
-                        images::store::publish(db, &s.key, s.generation, &parsed.output.images)?;
+                        images::store::recover(db, &s.key, s.generation, &parsed.output.images)?;
                     if cursor.byte_offset == s.size && cursor.next_record_index == s.records {
                         image_changed |= images::coverage::finish(db, s)?;
                     }
@@ -144,7 +203,14 @@ pub fn slice(db: &Connection, home: &Path, stats: &mut Stats, budget: u64) -> Re
                     settle::status(db, s.generation)?
                 }
             }
-            Err(e) => ("unmeasurable", failure(&e)),
+            Err(e) => {
+                // Do not spend every idle recovery slot on the same corrupt
+                // proof. A corrected anchor or a new capture reopens it.
+                if mode == Mode::Rebuild {
+                    checkpoint = raw;
+                }
+                ("unmeasurable", failure(&e))
+            }
         };
         served = served
             .checked_add(1)
@@ -156,7 +222,7 @@ pub fn slice(db: &Connection, home: &Path, stats: &mut Stats, budget: u64) -> Re
         } else if !job.native || !work.discovered || status == "pending" {
             touched = true;
         }
-        if !job.native || remaining == 0 {
+        if mode != Mode::Ordinary || !job.native || remaining == 0 {
             break;
         }
     }
