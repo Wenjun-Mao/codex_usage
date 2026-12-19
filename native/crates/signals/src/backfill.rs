@@ -2,7 +2,7 @@ use crate::{
     images::{artifacts, coverage, store},
     inventory::{self, meta, put},
     recovery,
-    source::{Cursor, SLICE, Stats},
+    source::{Cursor, SLICE, SourceGrew, Stats},
 };
 use anyhow::Result;
 use rusqlite::Connection;
@@ -23,6 +23,7 @@ const KEY: &str = "image_backfill_state_v1";
 #[serde(default)]
 struct State {
     version: u8,
+    item_receipts: bool,
     status: String,
     artifacts_total: usize,
     tasks_total: usize,
@@ -126,6 +127,31 @@ fn owners(home: &Path, tasks: &mut BTreeMap<String, Task>) -> Result<()> {
     Ok(())
 }
 
+fn retry_incomplete(
+    db: &Connection,
+    state: &mut State,
+    tasks: &BTreeMap<String, Task>,
+) -> Result<()> {
+    let mut stmt = db.prepare(&format!(
+        "SELECT task_id,total(output_count) FROM ({}) WHERE outcome='succeeded' GROUP BY task_id",
+        usage_ledger::TRUSTED_IMAGES
+    ))?;
+    let recorded = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+        })?
+        .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    for (id, task) in tasks {
+        if task.names.len() as f64 > recorded.get(id).copied().unwrap_or_default() {
+            state.completed.remove(id);
+            state.unavailable.remove(id);
+            state.checkpoints.remove(id);
+            state.last_served.remove(id);
+        }
+    }
+    Ok(())
+}
+
 pub struct Queue {
     state: State,
     original: String,
@@ -143,6 +169,15 @@ impl Queue {
             .unwrap_or_default();
         let original = serde_json::to_string(&state)?;
         let mut tasks = discover(home)?;
+        if !state.item_receipts {
+            // Pre-3.1.2 completion meant "all wrappers visited". A file
+            // count can nominate a source for a single bounded recheck, but
+            // never creates a receipt or proves that a tool succeeded.
+            if state.version == 1 {
+                retry_incomplete(db, &mut state, &tasks)?;
+            }
+            state.item_receipts = true;
+        }
         state.version = 1;
         state.artifacts_total = tasks.values().map(|t| t.names.len()).sum();
         state.tasks_total = tasks.len();
@@ -181,6 +216,21 @@ impl Queue {
     fn pending(&self) -> bool {
         self.state.completed.len() + self.state.unavailable.len() < self.tasks.len()
     }
+
+    fn rejected(&mut self, id: String, error: anyhow::Error) -> bool {
+        // A concurrent append invalidates this slice, not the last verified
+        // checkpoint. Reopen and revalidate it on the next capture only.
+        if error.is::<SourceGrew>() {
+            self.deferred.insert(id);
+            return false;
+        }
+        self.state.checkpoints.remove(&id);
+        self.state
+            .unavailable
+            .insert(id, "AppendCheckpointMismatch".into());
+        true
+    }
+
     fn select(&self) -> Option<String> {
         let pending = self.tasks.iter().filter(|(id, _)| {
             !self.state.completed.contains(*id)
@@ -235,8 +285,8 @@ impl Queue {
                 self.deferred.insert(id);
                 continue;
             }
-            changed = true;
             if ids.len() != 1 {
+                changed = true;
                 self.state.unavailable.insert(id, "ambiguous".into());
                 continue;
             }
@@ -255,21 +305,18 @@ impl Queue {
                 Ok(cp) => recovery::read(db, home, &source, cp.as_ref(), &mut stats, SLICE)?,
                 Err(e) => Err(e.into()),
             };
-            let Ok(parsed) = parsed else {
-                self.state.checkpoints.remove(&id);
-                self.state
-                    .unavailable
-                    .insert(id, "AppendCheckpointMismatch".into());
-                break;
+            let parsed = match parsed.and_then(|parsed| {
+                anyhow::ensure!(parsed.cursor.session_id == id, "image owner changed");
+                source.recheck(home, &parsed, &mut stats)?;
+                Ok(parsed)
+            }) {
+                Ok(parsed) => parsed,
+                Err(e) => {
+                    changed |= self.rejected(id, e);
+                    break;
+                }
             };
-            if parsed.cursor.session_id != id || source.recheck(home, &parsed, &mut stats).is_err()
-            {
-                self.state.checkpoints.remove(&id);
-                self.state
-                    .unavailable
-                    .insert(id, "AppendCheckpointMismatch".into());
-                break;
-            }
+            changed = true;
             store::recover(db, &source.key, source.generation, &parsed.output.images)?;
             self.state.next_service_order = self.state.next_service_order.saturating_add(1);
             if parsed.cursor.byte_offset >= source.size
@@ -309,5 +356,33 @@ impl Queue {
             put(db, KEY, &value)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn growth_defers_one_capture_without_losing_position_or_advancing_revision() {
+        let mut queue = Queue {
+            state: State::default(),
+            original: String::new(),
+            tasks: BTreeMap::from([("owner".into(), Task::default())]),
+            deferred: BTreeSet::new(),
+        };
+        let cursor = json!({"byte_offset":12345});
+        queue
+            .state
+            .checkpoints
+            .insert("owner".into(), cursor.clone());
+        assert!(!queue.rejected("owner".into(), SourceGrew.into()));
+        assert!(!queue.ready() && queue.pending());
+        assert_eq!(queue.state.checkpoints["owner"], cursor);
+        queue.deferred.clear();
+        assert_eq!(queue.select().as_deref(), Some("owner"));
+        assert!(queue.rejected("owner".into(), anyhow::anyhow!("bad guards")));
+        assert!(!queue.pending() && queue.state.checkpoints.is_empty());
+        assert_eq!(queue.state.unavailable["owner"], "AppendCheckpointMismatch");
     }
 }

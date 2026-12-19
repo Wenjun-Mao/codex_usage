@@ -161,11 +161,14 @@ coverage, while unpriced turns are excluded only from cost denominators.
 Detailed Token Accounting is collapsed by default, and **Cache Write
 (reported)** is copied from the ledger rather than inferred or reconstructed.
 
-Image Generation reporting uses only durable image-event metadata. It keeps
-operations, outputs, model evidence, exact values, and unpriced coverage
-separate from language accounting; prompts, paths, bytes, and image contents
-are not retained. Unknown or conflicting model evidence is shown as unpriced
-rather than estimated.
+Image Generation counts successful outputs, including parallel generations.
+When usage is missing, **Estimate basis** shows how a GPT Image 2 proxy uses
+size and recorded reference counts. The fallback is about $0.063 API-equivalent
+and 1.57 Standard credits per output, including average inputs. The actual
+quality, reference reuse and charges can differ. Partial usage, conflicting
+evidence and unsupported explicit models stay unpriced. Estimates never enter
+language totals, Project Economics or allowance forecasts. Image prompts,
+paths and contents are not retained.
 
 Historical image and speed recovery participate in startup, scheduled, and manual
 captures, sharing no more than four 16 MiB rollout slices (64 MiB total). Recent

@@ -27,10 +27,11 @@ OpenAI API.
   counts distinguish observed variation from insufficient timing evidence.
 - **Agent Activity:** inspect daily token and response deltas, then export every
   selected agent-day row to CSV; the Daily Summary stays visible.
-- **Image Generation:** inspect global, model, and project image operations
-  separately from language tokens and costs; historical coverage reports
-  complete, pending, unavailable, and artifact counts, while incomplete or
-  conflicting billing evidence remains explicit.
+- **Image Generation:** count completed outputs, including parallel generations.
+  Review image token, API-equivalent and Standard credit estimates alongside
+  reported values. [Estimate basis](docs/adr/0043-image-generation-accounting.md#unmetered-outputs-in-312)
+  explains the GPT Image 2 proxy, including its limits. Images never enter
+  language totals, Project Economics or allowance forecasts.
 - **Honest accounting:** Project Breakdown separates root tasks from structured
   subagents and stacks each role by model. Side chats remain disclosed under
   their parent root task when Codex stores no durable discriminator.

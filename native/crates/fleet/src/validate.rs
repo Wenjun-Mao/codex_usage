@@ -144,6 +144,11 @@ fn pick(value: Object, keys: &[&str], numeric: bool, exporting: bool) -> Result<
     let mut selected = serde_json::Map::new();
     for key in keys {
         if let Some(v) = source.get(*key) {
+            // The native writer uses null for unobserved token categories.
+            // Project absence, never an observed zero, onto the strict wire.
+            if exporting && numeric && v.is_null() {
+                continue;
+            }
             ensure!(
                 if numeric {
                     v.as_i64().is_some_and(|v| v >= 0)
@@ -197,6 +202,7 @@ fn images(t: &mut Tables, exporting: bool) -> Result<()> {
                 "cached_image_input_tokens",
                 "image_output_tokens",
                 "total_tokens",
+                "reference_count",
             ],
             true,
             exporting,

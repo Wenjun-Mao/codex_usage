@@ -92,7 +92,7 @@ impl ImageReplay {
             let new = facts.get(id).context(CONFLICT)?;
             let pending_before = self.pending.iter().find(|op| op.tool_call_id == *id);
             let pending_after = batch.pending.iter().find(|op| op.tool_call_id == *id);
-            if old == new {
+            if old == new || new.prior_extension().as_ref() == Some(old) {
                 ensure!(pending_before == pending_after, CONFLICT);
             } else {
                 ensure!(

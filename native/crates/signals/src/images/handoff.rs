@@ -75,7 +75,9 @@ impl ImageBatch {
 
     /// Merge staged batches in source order. Later results replace attempts.
     pub fn extend(&mut self, next: Self) {
-        self.changes.extend(next.changes);
+        for (id, op) in next.changes {
+            op.put(id, &mut self.changes);
+        }
         self.steps.extend(next.steps);
         self.pending = next.pending;
     }
@@ -109,7 +111,16 @@ impl ImageBatch {
                 }
             }
             "response_item" => {}
-            "event_msg" if kind == "item_completed" && self.pending.len() == 1 => {}
+            "event_msg" if kind == "item_completed" => {
+                if let Ok(event) = serde_json::from_slice::<super::extension::Envelope>(raw) {
+                    let mut session = self.context(state)?;
+                    let timestamp = time(&event.timestamp).map(iso).unwrap_or_default();
+                    let mut delta = Changes::new();
+                    session.image_extension(home, &event.payload, &timestamp, &mut delta);
+                    self.record(session, delta, kind);
+                }
+                return Ok(());
+            }
             _ => return Ok(()),
         }
         let full = serde_json::from_slice::<Value>(raw)?;
@@ -166,7 +177,7 @@ impl ImageBatch {
     fn record(&mut self, session: Session, delta: Changes, kind: &str) {
         for (id, op) in delta {
             self.steps.push(Step::new(&session, kind, &op));
-            self.changes.insert(id, op);
+            op.put(id, &mut self.changes);
         }
         self.pending = session.image_capture;
     }

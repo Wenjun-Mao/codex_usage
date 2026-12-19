@@ -38,7 +38,8 @@ impl Identities {
                 "select distinct turn_id from ledger_usage_events{TRUSTED}"
             ))?,
             image: ids(&format!(
-                "select distinct tool_call_id from ledger_image_events{TRUSTED}"
+                "select distinct tool_call_id from ({})",
+                usage_ledger::TRUSTED_IMAGES
             ))?,
             response: ids(&format!(
                 "select distinct response_id from ledger_speed_facts{TRUSTED}"
@@ -111,7 +112,7 @@ pub(crate) fn export(db: &Connection) -> Result<Export> {
             output_tokens,reasoning_output_tokens,total_tokens from ledger_usage_events{TRUSTED}"))?,
         image:Image::select(db,&format!("select generation_id,tool_call_id,timestamp,timestamp_us,task_id,root_task_id,
             usage_role,turn_id,project_id,kind,outcome,output_count,output_width,output_height,output_format,quality,
-            model_family,model_variant,model_raw_identity,evidence_json,usage_json from ledger_image_events{TRUSTED}"))?,
+            model_family,model_variant,model_raw_identity,evidence_json,usage_json from ({})", usage_ledger::TRUSTED_IMAGES))?,
         speed:Speed::select(db,&format!("select generation_id,record_index,response_id,timestamp_us,evidence_json,
             signature,reason from ledger_speed_facts{TRUSTED}"))?,
         speed_identity:SpeedIdentity::select(db,&format!("select response_id,generation_id,record_index,conflict

@@ -1,6 +1,7 @@
 pub(crate) mod artifacts;
 mod bounded;
 pub(crate) mod coverage;
+mod extension;
 mod handoff;
 mod payload;
 mod publication;
@@ -187,6 +188,12 @@ impl Operation {
         {
             self.outcome = "succeeded".into()
         }
+        if matches!(
+            field(p, "type"),
+            "custom_tool_call_output" | "function_call_output"
+        ) {
+            self.bind_single_output(&names);
+        }
     }
 }
 
@@ -197,20 +204,14 @@ impl Session {
         if pending {
             self.image_capture.push(op.clone())
         }
-        out.insert(id, op);
+        op.put(id, out);
     }
 
     pub fn image(&mut self, home: &Path, row: &Value, timestamp: &str, out: &mut Changes) {
         let p = &row["payload"];
         if row["type"] == "event_msg" && p["type"] == "item_completed" {
-            let item = &p["item"];
-            if self.image_capture.len() == 1
-                && field(item, "type").eq_ignore_ascii_case("extension")
-                && field(item, "kind").eq_ignore_ascii_case("image_gen.generation")
-            {
-                let mut op = self.image_capture.pop().unwrap();
-                op.result(&json!({"error":item["failure"],"status":item["status"],"output":format!("{}.png",field(item,"id"))}),Some(home));
-                self.save_image(op, false, out)
+            if let Ok(item) = extension::Completion::deserialize(p) {
+                self.image_extension(home, &item, timestamp, out);
             }
             return;
         }

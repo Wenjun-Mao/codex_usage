@@ -81,7 +81,8 @@ impl Session {
                 if !names.is_empty() {
                     op.inspect(home, &names);
                     op.output_count = names.len() as i64;
-                    op.outcome = "succeeded".into()
+                    op.outcome = "succeeded".into();
+                    op.bind_single_output(&names);
                 } else if ["\"data\"", "\"images\"", "\\\"data\\\"", "\\\"images\\\""]
                     .iter()
                     .any(|marker| s.contains(marker))

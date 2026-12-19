@@ -1,7 +1,9 @@
+mod estimate;
 mod pricing;
 mod render;
 use crate::Filter;
 use anyhow::{Context, Result, bail};
+use estimate::Estimate;
 pub use pricing::IMAGE_PRICING_REVISION;
 use rusqlite::{Connection, params_from_iter};
 use serde::Serialize;
@@ -22,16 +24,21 @@ struct Money {
     credit_equivalent_operation_count: u64,
 }
 impl Money {
-    fn record(&mut self, value: Option<f64>, equivalent: bool) {
-        match value {
-            None => self.unpriced_operation_count += 1,
-            Some(v) if equivalent => {
+    fn record(&mut self, value: Option<f64>, equivalent: bool, scenario: Option<f64>) {
+        match (value, scenario) {
+            (None, Some(v)) => {
+                self.estimated_operation_count += 1;
+                self.estimated_low += v;
+                self.estimated_high += v;
+            }
+            (None, None) => self.unpriced_operation_count += 1,
+            (Some(v), _) if equivalent => {
                 self.estimated_operation_count += 1;
                 self.credit_equivalent_operation_count += 1;
                 self.estimated_low += v;
                 self.estimated_high += v;
             }
-            Some(v) => {
+            (Some(v), _) => {
                 self.exact_operation_count += 1;
                 self.exact_amount += v;
             }
@@ -51,6 +58,8 @@ struct Summary {
     failed_count: u64,
     api_usd: Money,
     credits: Money,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimate: Option<Estimate>,
 }
 impl Summary {
     fn record(
@@ -59,6 +68,7 @@ impl Summary {
         outcome: &str,
         outputs: u64,
         value: &pricing::Valuation,
+        estimate: Option<&Estimate>,
     ) -> Result<()> {
         self.operation_count += 1;
         self.output_count = self
@@ -77,8 +87,13 @@ impl Summary {
             "failed" => self.failed_count += 1,
             _ => bail!("invalid image outcome"),
         }
-        self.api_usd.record(value.api, false);
-        self.credits.record(value.credits, value.equivalent);
+        self.api_usd
+            .record(value.api, false, estimate.map(|e| e.api_usd));
+        self.credits
+            .record(value.credits, value.equivalent, estimate.map(|e| e.credits));
+        if let Some(e) = estimate {
+            self.estimate.get_or_insert_default().add(e)?;
+        }
         Ok(())
     }
 }
@@ -126,11 +141,12 @@ pub fn images(db: &Connection, filter: &Filter, coverage: &Value) -> Result<(Str
     let (bounds, args) = filter.bounds();
     let mut stmt = db.prepare_cached(&format!(
         "SELECT p.project_key,p.label,f.timestamp_us,f.kind,f.outcome,f.output_count,
-                f.evidence_json,f.usage_json
-         FROM ledger_image_events f JOIN ledger_generations g USING(generation_id)
+                f.evidence_json,f.usage_json,f.output_width,f.output_height,f.quality
+         FROM ({}) f
          JOIN ledger_projects p USING(project_id)
-         WHERE g.status='trusted'{bounds}
-         ORDER BY f.timestamp_us,f.image_event_id"
+         WHERE 1{bounds}
+         ORDER BY f.timestamp_us,f.image_event_id",
+        usage_ledger::TRUSTED_IMAGES
     ))?;
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut total = Summary::default();
@@ -162,9 +178,28 @@ pub fn images(db: &Connection, filter: &Filter, coverage: &Value) -> Result<(Str
             .or_default();
         let kind = row.get_ref(3)?.as_str()?;
         let outcome = row.get_ref(4)?.as_str()?;
-        let outputs = u64::try_from(row.get::<_, i64>(5)?)?;
+        // Older writers synthesized a filename even for failed extensions.
+        let outputs = if outcome == "succeeded" {
+            u64::try_from(row.get::<_, i64>(5)?)?
+        } else {
+            0
+        };
+        let estimate = if value.allow_scenario && value.api.is_none() && outcome == "succeeded" {
+            let side = |col: usize| {
+                row.get::<_, Option<i64>>(col)
+                    .map(|n| n.and_then(|x| u32::try_from(x).ok()))
+            };
+            Estimate::new(
+                outputs,
+                side(8)?.zip(side(9)?),
+                row.get_ref(10)?.as_str()?,
+                &usage,
+            )
+        } else {
+            None
+        };
         for summary in [&mut total, by_model, by_project] {
-            summary.record(kind, outcome, outputs, &value)?;
+            summary.record(kind, outcome, outputs, &value, estimate.as_ref())?;
         }
     }
     let mut models: Vec<_> = models

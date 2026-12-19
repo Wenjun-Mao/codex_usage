@@ -16,10 +16,10 @@ usage-view.workspace = true
 rusqlite.workspace = true
 usage-query.workspace = true
 usage-signals.workspace = true
+usage-ledger.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
 percent-encoding.workspace = true
 sha2.workspace = true
-usage-ledger.workspace = true
 tempfile.workspace = true

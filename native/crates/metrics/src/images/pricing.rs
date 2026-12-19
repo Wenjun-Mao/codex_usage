@@ -2,7 +2,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-pub const IMAGE_PRICING_REVISION: &str = "gpt-image-2-and-2.5-v1";
+pub const IMAGE_PRICING_REVISION: &str = "gpt-image-2-and-2.5-v2";
 const EFFECTIVE_US: i64 = 1_789_171_200_000_000; // 2026-09-12T00:00:00Z
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -106,6 +106,7 @@ pub(super) struct Valuation {
     pub api: Option<f64>,
     pub credits: Option<f64>,
     pub equivalent: bool,
+    pub allow_scenario: bool,
 }
 
 pub(super) fn value(at: i64, evidence: &[Value], usage: &Value) -> Valuation {
@@ -115,6 +116,17 @@ pub(super) fn value(at: i64, evidence: &[Value], usage: &Value) -> Valuation {
         api: None,
         credits: None,
         equivalent: false,
+        // A generic or missing identity permits a labelled proxy, not a
+        // model attribution. Unknown explicit variants are not GPT Image 2.
+        allow_scenario: at >= EFFECTIVE_US
+            && !conflict
+            && evidence.iter().all(|item| {
+                let name = item["raw_identity"].as_str().unwrap_or_default().trim();
+                let version = item["version"].as_str().unwrap_or_default().trim();
+                matches!(version, "" | "2" | "2.0")
+                    && (name.eq_ignore_ascii_case("gpt-image")
+                        || Model::normalize(name, version) == Two)
+            }),
     };
     if at < EFFECTIVE_US || conflict || model == Unknown {
         return result;

@@ -1,6 +1,7 @@
 //! Private, schema-7 Codex Usage ledger. Paths name database files, not homes.
 mod admission;
 mod identity;
+mod images;
 mod maintenance;
 mod migration;
 mod owner;
@@ -14,6 +15,7 @@ mod tracking;
 use admission::Lease;
 use anyhow::{Context, Result, ensure};
 pub use identity::file_identity;
+pub use images::TRUSTED_IMAGES;
 pub use maintenance::{RefreshLock, checkpoint, try_lock_refresh};
 pub use migration::migrate;
 pub use owner::CollectorLock;

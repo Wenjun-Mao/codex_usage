@@ -44,24 +44,29 @@ fn write(
 ) -> Result<bool> {
     let mut changed = false;
     for op in changes.values() {
+        if op.is_item()
+            && db
+                .prepare_cached(
+                    "SELECT 1 FROM ledger_image_events WHERE generation_id=? AND tool_call_id=?",
+                )?
+                .exists(params![generation, op.tool_call_id])?
+        {
+            continue;
+        }
         let micros = micros(op)?;
         let evidence = dump(&json!(op.evidence), true);
         let usage = dump(&op.usage, true);
-        if recovering
-            && db
-                .prepare_cached(
-                    "SELECT 1 FROM ledger_image_events WHERE generation_id=? AND tool_call_id=?
-               AND outcome!='attempted' AND (outcome!=? OR output_count!=? OR usage_json!=?)",
-                )?
-                .exists(params![
-                    generation,
-                    op.tool_call_id,
-                    op.outcome,
-                    op.output_count,
-                    usage
-                ])?
-        {
-            continue;
+        if recovering {
+            let prior = op.prior_extension().map(|old| dump(&old.usage, true));
+            if db.prepare_cached(
+                "SELECT 1 FROM ledger_image_events WHERE generation_id=? AND tool_call_id=?
+                 AND outcome!='attempted' AND (outcome!=? OR
+                   ((output_count!=? OR usage_json!=?) AND
+                    (output_count!=1 OR usage_json IS NOT ? OR timestamp_us!=? OR task_id!=? OR turn_id!=?)))"
+            )?.exists(params![generation,op.tool_call_id,op.outcome,op.output_count,usage,
+                prior,micros,op.task_id,op.turn_id])? {
+                continue;
+            }
         }
         changed = true;
         let (family, variant, raw) = artifacts::model(&op.evidence);

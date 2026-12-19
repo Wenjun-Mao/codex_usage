@@ -21,6 +21,7 @@ enum Phase {
     Update,
     Settle,
     Direct,
+    ImageItem(String),
     Invalid,
 }
 
@@ -45,6 +46,11 @@ impl Step {
         .unwrap_or(&meta.session_id);
         let phase = match kind {
             "function_call" | "custom_tool_call" if pending => Phase::Invoke,
+            "item_completed" if op.is_item() => {
+                let mut facts = json!(op);
+                facts["timestamp"] = Value::Null;
+                Phase::ImageItem(digest(facts))
+            }
             "function_call_output" | "custom_tool_call_output" | "item_completed"
                 if op.task_id == meta.session_id
                     && op.root_task_id == *root
@@ -80,6 +86,7 @@ impl ImageBatch {
             .collect();
         let mut pending = Vec::new();
         let mut last = BTreeMap::new();
+        let mut items = BTreeMap::new();
         let mut matched = BTreeSet::new();
         for step in &self.steps {
             let id = step.call.as_str();
@@ -87,6 +94,14 @@ impl ImageBatch {
             let was_pending = pending.iter().position(|&key| key == id);
             match step.phase {
                 Phase::Direct => ensure!(previous.is_none(), CONFLICT),
+                Phase::ImageItem(ref facts) => {
+                    if let Some(first) = previous {
+                        ensure!(items.get(id) == Some(&facts), CONFLICT);
+                        last.insert(id, first);
+                    } else {
+                        items.insert(id, facts);
+                    }
+                }
                 Phase::Invoke => {
                     ensure!(previous.is_none(), CONFLICT);
                     pending.push(id);

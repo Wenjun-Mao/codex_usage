@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 3.1.2 - 2026-12-19
+
+- Count completed images in parallel ImageGen calls individually. Ignore
+  repeated completions and exclude failed attempts from output counts.
+  Retry eligible older image gaps during bounded background recovery.
+- Show estimated image tokens, API-equivalent cost and Standard credits when
+  no token receipt is available. Keep these estimates separate from exact
+  usage, language totals, Project Economics and plan allowance.
+
 ## 3.1.1 - 2026-12-19
 
 - Restore output-speed samples when a long tool result crosses a capture

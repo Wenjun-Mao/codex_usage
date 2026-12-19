@@ -229,9 +229,9 @@ pub(crate) fn prepare(
         // that recorded final deltas without the invocation/result proof.
         (
             if replay.is_some() {
-                "archive-v1"
+                "archive-v2"
             } else {
-                "image-batch-v3"
+                "image-batch-v4"
             },
             images.fingerprint(),
         ),

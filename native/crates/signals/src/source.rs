@@ -128,6 +128,27 @@ struct Stamp {
     ctime: (i64, i64),
 }
 
+#[derive(Debug)]
+pub(super) struct SourceGrew;
+
+impl std::fmt::Display for SourceGrew {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("signal source grew during read")
+    }
+}
+
+impl std::error::Error for SourceGrew {}
+
+impl Stamp {
+    fn unchanged(&self, now: Self) -> Result<()> {
+        if now.device == self.device && now.inode == self.inode && now.size > self.size {
+            return Err(SourceGrew.into());
+        }
+        ensure!(*self == now, "signal source changed during read");
+        Ok(())
+    }
+}
+
 fn stamp(file: &File) -> Result<Stamp> {
     let meta = file.metadata()?;
     #[cfg(unix)]
@@ -270,7 +291,7 @@ impl Source {
             state_json: serde_json::to_string(&session)?,
             replay: None,
         };
-        ensure!(stamp(&file)? == opened, "signal source changed during read");
+        opened.unchanged(stamp(&file)?)?;
         Ok(Parsed {
             cursor,
             output,
@@ -281,9 +302,59 @@ impl Source {
     // Called again inside the publication transaction against a fresh handle.
     pub fn recheck(&self, home: &Path, parsed: &Parsed, stats: &mut Stats) -> Result<()> {
         let mut file = self.open(home, stats)?;
-        ensure!(
-            self.verify(&mut file, stats)? == parsed.opened && stamp(&file)? == parsed.opened,
-            "signal source changed before promotion"
+        parsed.opened.unchanged(self.verify(&mut file, stats)?)?;
+        parsed.opened.unchanged(stamp(&file)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn appending_never_publishes_a_racing_slice_and_bad_guards_are_not_retryable() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        std::fs::create_dir(home.join("sessions"))?;
+        let path = home.join("sessions/source.jsonl");
+        let mut file = File::create_new(&path)?;
+        file.write_all(b"{}\n")?;
+        let opened = stamp(&file)?;
+        let mut stats = Stats::default();
+        let (head, boundary) = hashes(&mut file, opened.size, &mut stats)?;
+        let source = Source {
+            generation: 1,
+            key: "test".into(),
+            records: 1,
+            path,
+            size: opened.size,
+            device: opened.device,
+            inode: opened.inode,
+            missing: false,
+            head,
+            boundary,
+        };
+        let parsed = Parsed {
+            cursor: Cursor::default(),
+            output: Output::default(),
+            opened,
+        };
+        source.recheck(home, &parsed, &mut stats)?;
+        file.write_all(b"{}\n")?;
+        assert!(
+            source
+                .recheck(home, &parsed, &mut stats)
+                .unwrap_err()
+                .is::<SourceGrew>()
+        );
+        file.rewind()?;
+        file.write_all(b"[]\n")?;
+        assert!(
+            !source
+                .recheck(home, &parsed, &mut stats)
+                .unwrap_err()
+                .is::<SourceGrew>()
         );
         Ok(())
     }

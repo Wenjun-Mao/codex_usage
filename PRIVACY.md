@@ -10,6 +10,9 @@ model/API calls.
   known history gap. The collector decodes them locally in memory, without
   creating uncompressed task files.
 - Codex task/project metadata needed for project identity and transition evidence.
+- Generated image filenames can nominate owners for recovery. The collector
+  reads bounded PNG metadata under the matching task's `generated_images`
+  directory. It does not open reference paths from generation requests.
 - Existing schema-8 Codex Usage caches selected during first-run migration.
 - Companion settings such as active Codex home, capture interval, theme,
   transition detection. Legacy native settings and the inert transfer-folder path remain
@@ -25,6 +28,9 @@ files or diagnostic logs without reviewing them.
   `CODEX_HOME/.codex-usage/usage-ledger.sqlite3`, including captured usage and
   retained history for source files that later disappear.
 - A separate disposable Task Storage diagnostics database.
+- Image accounting retains a digest of the task and completion identifiers,
+  a reference count when available, and non-content operation metadata.
+  It does not retain prompts, reference paths, image data or estimated tokens.
 - Capture failure categories and the previous failed capture's local run
   number in the ledger. These diagnostics do not include source names,
   task text or raw exceptions.

@@ -62,12 +62,55 @@ Every image valuation is one of:
 - **Exact**: complete upstream usage plus a matching effective schedule.
 - **Estimated range**: a model-specific documented output estimator bounds the
   result. The disclosure explicitly lists excluded input components.
-- **Unpriced**: evidence cannot support a bound without an assumption.
+- **Scenario (3.1.2)**: a separate, labelled estimate for eligible unmetered
+  successes. It is neither an observed debit nor an estimated range.
+- **Unpriced**: insufficient or conflicting evidence for the above.
 
 Ranges have no midpoint and do not join any scalar language cost total. GPT
 Image 2 calculator semantics cannot estimate GPT Image 2.5; estimators are
 family/variant specific and may return Unpriced when their own documented
 contract is unavailable.
+
+## Unmetered outputs in 3.1.2
+
+One exec wrapper may emit several `image_gen.generation` completions.
+The first unambiguous settlement keeps its invocation ID. Additional
+terminal items require a matching task/turn and a valid execution ID.
+Deduplicate their task-scoped identity before date/project filtering
+and before fleet export. Failed or pending operations have zero outputs
+for reporting. On upgrade, extra artifacts can trigger a one-time retry
+of bounded historical parsing; they are not evidence of success.
+
+The [Codex image guide](https://learn.chatgpt.com/docs/image-generation)
+supports using GPT Image 2 as a proxy, not attributing an unresolved model.
+Use the existing effective date and rates. Estimate only successful outputs
+with no reported counters and either no model evidence, a generic GPT Image
+identity, or compatible GPT Image 2 evidence. Never replace a partial receipt,
+a reported zero, conflicting evidence or a different explicit model.
+
+For matching PNG sizes, use the nearest calibrated canvas (within eight
+pixels per side, including transposes; preserve exact 3:1 by rounding the
+short side at the aspect limit) from the
+[image calculator](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs).
+Use recorded low/medium/high quality, otherwise medium for auto or missing
+quality. Unknown sizes have a medium-only fallback. The calibration is a
+471-output sample, not a general billing schedule:
+
+- 1,224 output tokens for the average medium image, 319 text input tokens
+  per output, and 1,424 image input tokens per recorded reference placement.
+  This last factor is an approximation based on sampled reference sizes
+  and a [community study](https://community.openai.com/t/openai-must-document-the-input-image-pricing-of-gpt-image-2-so-i-did/1382940),
+  not an official input formula. An extension with no input list records
+  no placements; that does not prove zero billed inputs.
+- Without a reference inventory use 3,050 image input tokens per output
+  **instead** of charging placements. The fully blended fallback gives
+  $0.062715 and 1.567875 Standard credit-equivalents. Aggregate before
+  rounding. Do not apply a per-image fallback again to a metered response.
+- Use uncached [API](https://developers.openai.com/api/docs/pricing)
+  and [Standard credit](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business)
+  rates; caching, shared inputs, previews, prompt rewriting and actual
+  quality are unknown. No estimate is written into raw usage, priced
+  language events, allowance, balances or Project Economics.
 
 ## Consequences And Guardrails
 
