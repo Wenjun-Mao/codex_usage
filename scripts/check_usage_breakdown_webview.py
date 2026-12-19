@@ -59,8 +59,18 @@ class BreakdownTarget(NativeSpeedTarget):
             await self.page.wait_for_timeout(100)
         await self.page.screenshot(path=str(path), timeout=5000)
 
+    async def details_open(self):
+        panel = next(n for n in nodes(await self.chart()) if attributes(n).get("class") == "ub-details")
+        return "open" in attributes(panel)
+
     async def disclose(self, label):
-        summary = next(n for n in nodes(await self.chart()) if n.get("nodeName") == "SUMMARY" and node_text(n) == label)
+        # Chromium also exposes a hidden fallback "Details" in the user-agent
+        # shadow tree. Only target a summary authored on the disclosure.
+        summary = next(
+            n for panel in nodes(await self.chart()) if panel.get("nodeName") == "DETAILS"
+            for n in panel.get("children", [])
+            if n.get("nodeName") == "SUMMARY" and node_text(n) == label
+        )
         await self.send("DOM.scrollIntoViewIfNeeded", {"nodeId": summary["nodeId"]})
         quad = (await self.send("DOM.getContentQuads", {"nodeId": summary["nodeId"]}))["quads"][0]
         x, y = sum(quad[::2])/4, sum(quad[1::2])/4
@@ -181,10 +191,15 @@ async def main():
                     await target.disclose("None")
                     await click("Weekly allowance")
                     await click("Daily")
+                    assert not await target.details_open()
+                    await target.disclose("Details")
+                    assert await target.details_open()
                     await target.disclose("Inspect every day")
                     await click(await target.label_for(lambda s: s["detail"].startswith("day:") and s["day"] == (now-timedelta(days=1)).date().isoformat()))
+                    assert await target.details_open()
                     await target.disclose("Inspect every hour occurrence")
                     await click(await target.label_for(lambda s: s["detail"].startswith("hour:")))
+                    assert await target.details_open()
                     await click("Projects")
                     await click(await target.label_for(lambda s: s["view"] == "time" and bool(s["project"])))
                     clicks.append(await target.keyboard("Daily"))

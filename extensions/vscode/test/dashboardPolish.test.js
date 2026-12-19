@@ -71,6 +71,33 @@ test("large issued charts stay byte-exact, including when notices move after the
   }
 });
 
+test("only overlay diagnostics leave the issued charts; values, scopes and speed stay in place", () => {
+  const start = '<section class="section usage-breakdown" data-scope="issued">';
+  const values = '<p class="ub-note">Selected range: 2026-12-18 to 2026-12-18</p>';
+  const link = '<a href="command:codexUsage.navigateBreakdown?%24%26">Hourly</a>';
+  const issues = [
+    "Weekly overlay unavailable: no supported in-domain captured readings.",
+    "Balance overlay unavailable: no supported in-domain captured readings.",
+    "Conflicting account readings excluded from the overlay.",
+  ];
+  for (const message of issues) {
+    const diagnostic = '<p class="ub-note">' + message + '</p>';
+    const [top, end] = footer(render(start + values + diagnostic + link + diagnostic + "</section>" + speed));
+    assert.ok(top.endsWith(start + values + link + "</section>" + speed));
+    assert.equal(end.split(message).length, 2);
+  }
+});
+
+test("heatmap scale is shown only for a measured grid, without rewriting the cells", () => {
+  const heading = "<h2>Hourly Heatmap</h2>";
+  const grid = '<div class="heatmap-grid"><span class="heatmap-cell heat-3" tabindex="0">$2.15</span></div>';
+  const html = render(heading + grid);
+  assert.equal((html.match(/class="cu-heat-key"/g) || []).length, 1);
+  assert.ok(html.includes(grid));
+  assert.equal((html.match(/<i class="heat-\d"/g) || []).length, 5);
+  assert.doesNotMatch(render(heading + '<p class="empty-chart">No usage</p>'), /class="cu-heat-key"/);
+});
+
 test("empty results and unknown notices stay in place; no empty warnings section", () => {
   const empty = '<p class="notice">No verified usage in this selection.</p>';
   const other = '<p class="notice">New message from another report version.</p>';

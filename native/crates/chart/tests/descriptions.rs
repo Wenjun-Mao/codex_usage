@@ -265,8 +265,20 @@ fn resolved_source_order_needs_no_second_event_lookup() -> Result<()> {
 
             // Hide the synthetic source table while keeping the same read snapshot.
             db.execute_batch("create temp view ledger_usage_events as select 1 as blocked")?;
-            let render =
-                |state| usage_chart::render(db, &s, &data, account, true, "projection", state);
+            let render = |state| {
+                usage_chart::render(
+                    db,
+                    &s,
+                    &data,
+                    account,
+                    usage_chart::Presentation {
+                        complete: true,
+                        compact: false,
+                    },
+                    "projection",
+                    state,
+                )
+            };
             let (_, nav) = render(None)?;
             let tokens = action(&nav, json!({"metric":"tokens"}));
             let (html, nav) = render(Some(&tokens))?;

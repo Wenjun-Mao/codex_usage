@@ -23,6 +23,12 @@ const help = new Map([
 ]);
 
 export function reportDetails(html: string): string {
+  // A zero/no-observation cell is not the first measured cost bucket.
+  if (html.includes('<div class="heatmap-grid"')) {
+    const steps = [1, 2, 3, 4, 5].map(i => `<i class="heat-${i}" aria-hidden="true"></i>`).join("");
+    html = html.replace("<h2>Hourly Heatmap</h2>", heading =>
+      `<div class="cu-heat-heading">${heading}<span class="cu-heat-key">Lower cost ${steps} Higher cost</span></div>`);
+  }
   const cost = '<div class="kpi-label">API-Equivalent Cost</div>';
   const note = html.match(pricingPattern);
   if (note && html.includes(cost)) {

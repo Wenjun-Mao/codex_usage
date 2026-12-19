@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from .policy import ROOT, REPOSITORY, TARGETS, fingerprint, require
 from .process_candidate import git
 from .process_state import atomic_bytes, atomic_json
+from .runtime_proof import native_packages
 
 
 GUIDES = ("docs/release.md", "docs/release/qualified-promotion.md")
@@ -82,9 +83,11 @@ def receipt_text(public, qualified, dry_run):
         "| Target | SHA-256 | Bytes |", "| --- | --- | ---: |"]
     for row in sorted(public["targets"], key=lambda r: r["target"]):
         lines.append(f"| {row['target']} | `{row['sha256']}` | {row['bytes']:,} |")
+    coverage = ("Native Windows UI testing covers the hosted runner,\nnot a user's desktop."
+                if native_packages(source["version"]) else "Native Windows UI remains a coverage gap.")
     lines += ["", "Original producer, complete gate/case inventories, exact-package native proof",
         "and retained before-upload intents were independently verified. Promotion",
-        "did not rebuild packages. Native Windows UI remains a coverage gap.", "",
+        f"did not rebuild packages. {coverage}", "",
         f"Timing disposition: `{qualified.get('timing_disposition', 'unavailable')}`.",
         "This records the verified policy, not a claim that hosted input latency is fixed.", "",
         "Publication does not install an extension or alter the live usage ledger.",

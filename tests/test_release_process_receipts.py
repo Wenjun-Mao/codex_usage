@@ -55,6 +55,16 @@ def test_receipt_clock_preserves_toronto_date_and_repeated_hour(tmp_path, instan
     assert "no delay" not in text and "not a claim" in text
 
 
+def test_receipt_distinguishes_hosted_windows_desktop_from_legacy_coverage(tmp_path):
+    public, q = write_public(tmp_path)
+    dry = {"id": 101, "run_attempt": 1}
+    assert "Native Windows UI remains a coverage gap." in receipts.receipt_text(public, q, dry)[1]
+    q["source"]["version"] = "3.1.0"
+    text = receipts.receipt_text(public, q, dry)[1]
+    assert "hosted runner" in text and "not a user's desktop." in text
+    assert "coverage gap" not in text
+
+
 def test_reverification_keeps_original_timestamp_across_toronto_midnight(tmp_path):
     public, q = write_public(tmp_path)
     public["verifiedAt"] = "2026-10-18T03:59:59Z"

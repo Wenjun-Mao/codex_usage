@@ -5,6 +5,7 @@ mod inspection;
 mod navigation;
 mod pace;
 mod time;
+mod weekly;
 
 use anyhow::{Context, Result, ensure};
 use navigation::{Navigation, State};
@@ -25,7 +26,7 @@ fn meter_value(n: f64) -> String {
     value
 }
 
-fn buckets(data: &Value, s: &Selection) -> Result<String> {
+fn buckets(data: &Value, s: &Selection, weekly: bool) -> Result<String> {
     let mut html = String::new();
     let status = &data["status"];
     let state = status["probe_status"].as_str().unwrap_or("unavailable");
@@ -53,15 +54,32 @@ fn buckets(data: &Value, s: &Selection) -> Result<String> {
         } else {
             &bucket["timestamp"]
         };
-        write!(html,"<div class=\"allowance-bucket\"><div class=\"allowance-bucket-summary\"><strong>{identity}</strong><span class=\"allowance-bucket-usage\">{}% used · {}% remaining</span><span class=\"muted allowance-bucket-reset\">Reset: {}</span></div>",
+        let meter = format!(
+            r#"<meter min="0" max="100" value="{}" aria-label="{identity} percentage remaining" aria-describedby="allowance-observation-{i}" aria-valuetext="{}% remaining"></meter>"#,
+            meter_value(remaining),
+            percent(remaining)
+        );
+        let paces = &data["paces"][i];
+        let compact = weekly && values(&status["active_buckets"]).len() == 1;
+        let summary = compact
+            .then(|| weekly::summary(bucket, paces, state, s, remaining, &meter))
+            .flatten();
+        let (track, end) = if let Some(row) = summary {
+            write!(html, r#"<details class="allowance-bucket cu-week">{row}"#).unwrap();
+            ("", "</details>")
+        } else {
+            html.push_str(r#"<div class="allowance-bucket">"#);
+            (meter.as_str(), "</div>")
+        };
+        write!(html,r#"<div class="allowance-bucket-summary"><strong>{identity}</strong><span class="allowance-bucket-usage">{}% used · {}% remaining</span><span class="muted allowance-bucket-reset">Reset: {}</span></div>"#,
             percent(used),percent(remaining),reset(&bucket["resets_at"],s.timezone)).unwrap();
-        write!(html,"<meter min=\"0\" max=\"100\" value=\"{}\" aria-label=\"{identity} percentage remaining\" aria-describedby=\"allowance-observation-{i}\" aria-valuetext=\"{}% remaining\"></meter><p id=\"allowance-observation-{i}\" class=\"muted allowance-observation\">{latest} · {}</p>",
-            meter_value(remaining),percent(remaining),reading(observed,s.timezone,false)).unwrap();
+        write!(html,r#"{track}<p id="allowance-observation-{i}" class="muted allowance-observation">{latest} · {}</p>"#,
+            reading(observed,s.timezone,false)).unwrap();
         if matches!(state, "partial" | "stale") {
             html.push_str(r#"<p class="muted allowance-warning">Reading outdated. <a href="command:codexUsage.captureNow">Capture usage</a> to refresh.</p>"#);
         }
-        html.push_str(&pace::rows(&data["paces"][i], state, s));
-        html.push_str("</div>");
+        html.push_str(&pace::rows(paces, state, s));
+        html.push_str(end);
     }
     if html.is_empty() {
         html.push_str("<p>No current quota reading is available.</p>");
@@ -141,6 +159,17 @@ pub fn render(
     state: Option<&Value>,
     mode: &str,
 ) -> Result<(String, Value)> {
+    panel(account, s, context, state, mode, false)
+}
+
+pub(super) fn panel(
+    account: &mut Account<'_>,
+    s: &Selection,
+    context: &str,
+    state: Option<&Value>,
+    mode: &str,
+    weekly: bool,
+) -> Result<(String, Value)> {
     ensure!(
         matches!(mode, "deferred" | "eager" | "requested"),
         "unsupported history mode"
@@ -172,7 +201,7 @@ pub fn render(
     let history = history::panel(page.as_ref(), s.timezone, &nav)?;
     let html = format!(
         r#"<section class="card plan-allowance" id="plan-allowance" aria-labelledby="plan-allowance-title"><div class="allowance-heading"><h2 id="plan-allowance-title">Plan Allowance</h2>{title}</div><p class="muted">Account-wide · unaffected by project and date filters.</p><div class="allowance-buckets">{}</div><h3>Observed API-equivalent value per 100% allowance</h3><div class="allowance-economics">{}</div>{warning}<details class="allowance-history-panel"{open}><summary>Allowance history</summary><!-- allowance-history:start -->{history}<!-- allowance-history:end -->{}</details></section>"#,
-        buckets(data, s)?,
+        buckets(data, s, weekly)?,
         economics(data),
         balance::details(data, s.timezone)
     );

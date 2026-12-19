@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::fmt::Write;
 use usage_query::Selection;
 
-fn span(seconds: f64, cycle: bool) -> String {
+pub(super) fn span(seconds: f64, cycle: bool) -> String {
     let mut m = (seconds / 60.).round_ties_even().max(0.) as i64;
     let mut parts = Vec::new();
     if cycle && m >= 1440 {
@@ -37,32 +37,41 @@ fn runout(s: &Selection, t: f64) -> String {
     )
 }
 
-fn message(p: &Value, status: &str, s: &Selection) -> String {
+pub(super) enum Forecast {
+    Awaiting,
+    Full,
+    Insufficient,
+    NearReset,
+    Early { at: f64, gap: String },
+    Remaining(String),
+}
+
+// Both presentations expire the same projection against the render clock.
+pub(super) fn forecast(p: &Value, status: &str, s: &Selection) -> Forecast {
     let now = s.now.timestamp_micros() as f64 / 1e6;
-    let awaiting = "Forecast awaiting fresh capture";
     let reset = p["reset"].as_f64();
     if !matches!(status, "fresh" | "partial")
         || now >= p["anchor"].as_f64().unwrap_or_default() + 1800.
         || reset.is_some_and(|r| r <= now)
     {
-        return awaiting.into();
+        return Forecast::Awaiting;
     }
     if p["used"].as_f64() == Some(100.) {
-        return "Meter reports 100% used".into();
+        return Forecast::Full;
     }
     if p["rate"].is_null() {
-        return "Not enough data to forecast yet.".into();
+        return Forecast::Insufficient;
     }
     let Some(reset) = reset else {
-        return awaiting.into();
+        return Forecast::Awaiting;
     };
     if let Some(t) = p["exhaustion"].as_f64() {
         if t <= reset && now >= t {
-            return awaiting.into();
+            return Forecast::Awaiting;
         }
         let gap = reset - t;
         if gap.abs() <= 900. {
-            return "Estimated to run out near reset.".into();
+            return Forecast::NearReset;
         }
         if gap > 0. {
             let gap = if gap >= 3600. {
@@ -70,15 +79,14 @@ fn message(p: &Value, status: &str, s: &Selection) -> String {
             } else {
                 gap
             };
-            return format!(
-                "Estimated to run out {} · ~{} before reset.",
-                runout(s, t),
-                span(gap, true)
-            );
+            return Forecast::Early {
+                at: t,
+                gap: span(gap, true),
+            };
         }
     }
     let Some(left) = p["reset_balance"].as_f64() else {
-        return awaiting.into();
+        return Forecast::Awaiting;
     };
     let left = left.round_ties_even();
     let amount = if left == 0. {
@@ -86,7 +94,21 @@ fn message(p: &Value, status: &str, s: &Selection) -> String {
     } else {
         format!("{left}%")
     };
-    format!("About {amount} would remain at reset.")
+    Forecast::Remaining(amount)
+}
+
+fn message(p: &Value, status: &str, s: &Selection) -> String {
+    match forecast(p, status, s) {
+        Forecast::Awaiting => "Forecast awaiting fresh capture".into(),
+        Forecast::Full => "Meter reports 100% used".into(),
+        Forecast::Insufficient => "Not enough data to forecast yet.".into(),
+        Forecast::NearReset => "Estimated to run out near reset.".into(),
+        Forecast::Early { at, gap } => format!(
+            "Estimated to run out {} · ~{gap} before reset.",
+            runout(s, at)
+        ),
+        Forecast::Remaining(amount) => format!("About {amount} would remain at reset."),
+    }
 }
 
 pub fn rows(data: &Value, status: &str, s: &Selection) -> String {

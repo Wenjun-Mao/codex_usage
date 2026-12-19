@@ -1,3 +1,7 @@
+import { allowanceStyles } from "./reportAllowanceStyles";
+import { chartStyles } from "./reportChartStyles";
+import { sectionStyles } from "./reportSectionStyles";
+
 export function companionStyle(): string {
   return `<style>
   .report-shell {
@@ -87,36 +91,9 @@ export function companionStyle(): string {
     display:block; font-size:var(--cu-scale); font-weight:680; font-variant-numeric:tabular-nums; margin:4px 0;
   }
   .kpi-detail { font-size:11.5px; line-height:1.4; overflow-wrap:anywhere }
-  .report-shell .plan-allowance {
-    margin:0 0 24px; padding:16px 20px; border:0; border-radius:8px;
-    background:var(--surface); font-size:13px;
-  }
-  .allowance-heading h2, .report-shell .section h2, .report-section h2 { font-size:16px; font-weight:650 }
-  .plan-allowance .cu-scope { color:var(--muted); font-size:12px }
-  .allowance-heading { justify-content:flex-start; margin-bottom:12px }
-  .allowance-credit-balance { margin-left:auto }
-  .plan-allowance :is(.allowance-credit-balance,.allowance-pace,.allowance-bucket-summary) { font-size:13px }
-  .plan-allowance .allowance-bucket-reset { margin-left:auto; font-size:12px }
-  .plan-allowance .allowance-observation { margin:6px 0 12px; font-size:12px }
-  .plan-allowance .allowance-pace strong { display:inline-block; min-width:214px; font-weight:550 }
-  .cu-estimate { color:var(--muted); font-size:12px; font-weight:400 }
-  .allowance-buckets:has(.allowance-bucket + .allowance-bucket) .allowance-pace strong {
-    display:block; min-width:0;
-  }
-  .allowance-history-panel[open]:has(> .allowance-history-load) > summary { display:none }
-  .allowance-history-panel > .allowance-history-load { display:inline-block; margin:0 20px 0 0 }
-  .allowance-history-panel:has(> .allowance-history-load) > details:not([open]) { display:inline-block }
-  .allowance-history-load a { font-weight:550; text-decoration:none }
-  .allowance-history-load a:hover { text-decoration:underline }
-  .plan-allowance .allowance-bucket meter {
-    --accent:var(--cu-root); height:8px; border:0; margin-top:8px;
-  }
-  .plan-allowance > h3 { font-size:13px; font-weight:600; margin:15px 0 6px }
-  .plan-allowance .allowance-economics { padding:9px 0; margin:0 0 12px; font-variant-numeric:tabular-nums }
-  .allowance-economic { display:flex; align-items:baseline; gap:4px 16px; flex-wrap:wrap }
-  .allowance-economic :is(h3,p) { font-size:12px; color:var(--muted); margin:0 }
-  .allowance-economic .allowance-value { font-size:22px; font-weight:650; color:var(--text); order:-1 }
-  .allowance-economic .allowance-value + p { margin-left:auto }
+  ${sectionStyles}
+  ${chartStyles}
+  ${allowanceStyles}
   .report-shell .notice { padding:8px 11px; font-size:13px; border-left-width:3px }
   .cu-warnings {
     border-top:1px solid var(--border); margin-top:28px; padding-top:18px;
@@ -129,46 +106,50 @@ export function companionStyle(): string {
   .cu-warnings a { color:var(--cu-link) }
   .cu-warnings strong { color:var(--text); font-weight:550 }
   .notice.error { border-color:var(--danger); background:var(--warn-bg,var(--danger-soft)) }
-  .notice a, .plan-allowance a { color:var(--cu-link) }
+  .notice a { color:var(--cu-link) }
   .report-shell a[aria-disabled="true"] { text-decoration:none; cursor:default; color:var(--muted) }
   @media(max-width:1000px) {
     .report-shell { --cu-scale:21px }
-    .report-shell .kpi-label { font-size:12px }
+    .report-shell .kpi-label, .report-shell .metric-strip span { font-size:12px }
     .report-shell :is(.kpis,.metric-strip) { gap:16px 10px }
   }
+  @media(min-width:751px) and (max-width:1000px) {
+    .report-shell .kpis {
+      grid-template-columns: minmax(0,1.22fr) minmax(149px,1.14fr) 1fr 1fr 1.08fr;
+    }
+  }
   @media(max-width:840px) {
-    .report-shell { padding-inline:16px }
-    .report-shell :is(.kpis,.metric-strip) { grid-template-columns:repeat(3,minmax(0,1fr)) }
+    .report-shell { padding-inline:16px; --cu-scale:19px }
     .companion-actions { gap:20px }
     .companion-actions .view-switch { gap:16px }
-    .plan-allowance .allowance-pace strong { display:block; min-width:0 }
-    .plan-allowance .allowance-pace { margin-top:8px }
+  }
+  @media(max-width:750px) {
+    .report-shell :is(.kpis,.metric-strip) { grid-template-columns:repeat(3,minmax(0,1fr)) }
   }
   @media(max-width:660px) {
     .companion-actions { flex-wrap:wrap; gap:4px 10px; padding-top:8px }
     .companion-actions .view-switch { order:1; width:100%; height:36px; gap:22px }
     .report-header { margin:12px 0 16px }
     .cu-status { gap:2px 12px }
-    .plan-allowance .allowance-bucket-reset, .allowance-economic .allowance-value + p { margin-left:0 }
-    .allowance-history-panel > .allowance-history-load { display:block; margin-bottom:8px }
-    .report-shell .plan-allowance { padding:14px }
     .report-shell :is(.kpis,.metric-strip) { grid-template-columns:repeat(2,minmax(0,1fr)) }
     .report-shell .kpi:last-child, .report-shell .metric-strip div:last-child { grid-column:1/-1 }
   }
   @media(max-width:530px) {
-    .cu-status { width:100%; justify-content:space-between }
+    .cu-status:has(.cu-retained) { width:100%; justify-content:space-between }
     .cu-status .cu-freshness:only-child { margin-block:3px }
     .report-shell { --cu-scale:19px; padding-inline:12px }
     .cu-global .primary { padding-inline:9px; font-size:12px }
     .cu-name { font-size:15px }
     .cu-select { padding-inline:8px; gap:5px }
     .kpi-detail { font-size:11px }
-    .allowance-credit-balance { margin-left:0 }
   }
   @media(max-width:380px) {
     .report-shell { --cu-scale:17px }
     .cu-name svg, .cu-global .primary svg { display:none }
     .companion-actions, .companion-actions .cu-global { gap:4px }
+  }
+  @media(max-width:350px) {
+    .report-shell :is(.kpis,.metric-strip) { grid-template-columns:1fr }
   }
   @media(max-height:450px), (max-width:310px) {
     .companion-actions { position:relative }
@@ -176,7 +157,6 @@ export function companionStyle(): string {
   @media(forced-colors:active) {
     .cu-global .primary { border:1px solid ButtonText }
     .view-switch a[aria-current] { border-bottom-color:Highlight }
-    .plan-allowance .allowance-bucket meter { appearance:auto }
   }
   </style>`;
 }

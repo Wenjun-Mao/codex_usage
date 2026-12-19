@@ -81,6 +81,7 @@ export class DashboardNavigation {
     chartQuery(query, this.speedState, this.speedNavigation?.scope);
     if (this.breakdownAction) query.set("breakdown_action", JSON.stringify(this.breakdownAction));
     this.history.query(query);
+    query.set("dashboard_layout", "compact");
   }
 
   async report(client: { get<T>(path: string): Promise<T> }, query: URLSearchParams,

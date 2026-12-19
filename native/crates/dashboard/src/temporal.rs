@@ -3,15 +3,23 @@ use crate::tables;
 use chrono::{Datelike, Days, Months, NaiveDate};
 use std::{collections::BTreeMap, fmt::Write};
 use usage_query::{Selection, Totals, Usage, calendar_label};
-use usage_view::number;
+use usage_view::{escape, number};
 
 fn detail(t: &Totals) -> String {
     format!("${:.4} | {} tokens", t.usd, number(t.total()))
 }
 
-pub fn empty(title: &str, message: &str) -> String {
+pub fn empty(title: &str, message: &str, compact: bool) -> String {
+    if !compact {
+        let (title, message) = (escape(title), escape(message));
+        return format!(
+            r#"<svg class="chart-svg" role="img" aria-label="{title}" viewBox="0 0 920 150" width="920" height="150" xmlns="http://www.w3.org/2000/svg"><title>{title}</title><text class="empty-chart" x="24" y="78">{message}</text></svg>"#
+        );
+    }
     format!(
-        r#"<svg class="chart-svg" role="img" aria-label="{title}" viewBox="0 0 920 150" width="920" height="150" xmlns="http://www.w3.org/2000/svg"><title>{title}</title><text class="empty-chart" x="24" y="78">{message}</text></svg>"#
+        r#"<p class="empty-chart" title="{}">{}</p>"#,
+        escape(title),
+        escape(message)
     )
 }
 
@@ -23,10 +31,10 @@ pub fn no_data(partial: bool, interval: &str) -> String {
     }
 }
 
-fn grid(data: &Usage, partial: bool) -> String {
+fn grid(data: &Usage, partial: bool, compact: bool) -> String {
     let title = "Hourly API-equivalent cost heatmap";
     if data.days.is_empty() {
-        return empty(title, &no_data(partial, "hourly "));
+        return empty(title, &no_data(partial, "hourly "), compact);
     }
     let max = data
         .days
@@ -35,7 +43,11 @@ fn grid(data: &Usage, partial: bool) -> String {
         .map(|h| h.usd)
         .fold(0., f64::max);
     if max == 0. {
-        return empty(title, "No priced hourly cost is available for this range.");
+        return empty(
+            title,
+            "No priced hourly cost is available for this range.",
+            compact,
+        );
     }
     let mut html = format!(
         r#"<div class="heatmap-grid" role="grid" aria-label="{title}"><span class="heatmap-corner" aria-hidden="true"></span>"#
@@ -78,8 +90,8 @@ fn grid(data: &Usage, partial: bool) -> String {
     html
 }
 
-pub fn heatmap(data: &Usage, partial: bool) -> String {
-    let grid = grid(data, partial);
+pub fn heatmap(data: &Usage, partial: bool, compact: bool) -> String {
+    let grid = grid(data, partial, compact);
     let details = tables::folded(tables::aggregate("Hourly", data, partial));
     format!(
         r#"<section class="section" data-report-section="hourly-heatmap"><h2>Hourly Heatmap</h2><div class="chart-scroll heatmap-chart-scroll">{grid}</div>{details}</section>"#
@@ -100,7 +112,7 @@ fn classes(idx: usize, n: usize) -> String {
     s
 }
 
-fn bars(data: &Usage, grain: &str, partial: bool) -> String {
+fn bars(data: &Usage, grain: &str, partial: bool, compact: bool) -> String {
     let (width, name) = match grain {
         "week" => (64, "Weekly"),
         "month" => (72, "Monthly"),
@@ -119,11 +131,15 @@ fn bars(data: &Usage, grain: &str, partial: bool) -> String {
         buckets.entry(key).or_default().add(&d.total);
     }
     if buckets.is_empty() {
-        return empty(&title, &no_data(partial, "daily "));
+        return empty(&title, &no_data(partial, "daily "), compact);
     }
     let max = buckets.values().map(|d| d.usd).fold(0., f64::max);
     if max <= 0. {
-        return empty(&title, "No priced daily cost is available for this range.");
+        return empty(
+            &title,
+            "No priced daily cost is available for this range.",
+            compact,
+        );
     }
     let n = buckets.len();
     let mut html = format!(
@@ -148,13 +164,22 @@ fn bars(data: &Usage, grain: &str, partial: bool) -> String {
         };
         let pct = (total.usd / max * 100.).max(1.);
         let info = detail(total);
-        write!(html,r#"<span class="daily-bar-slot"><span class="chart-bar-hit daily-bar-hit" tabindex="0" aria-label="{main}: {}"><span class="daily-bar-fill" style="height: {pct:.2}%"></span><span class="chart-tooltip" aria-hidden="true"><span class="chart-tooltip-main">{main}</span><span class="chart-tooltip-detail">{info}</span></span></span><span class="daily-bar-label{}">{label}</span></span>"#,info.replace(" | ",", "),classes(idx,n)).unwrap();
+        let (slot, cost) = if compact {
+            let value = escape(&usage_view::money(total.usd));
+            (
+                format!(r#" style="--bar-index:{idx}""#),
+                format!(r#" data-cost="{value}""#),
+            )
+        } else {
+            Default::default()
+        };
+        write!(html,r#"<span class="daily-bar-slot"{slot}><span class="chart-bar-hit daily-bar-hit" tabindex="0" aria-label="{main}: {}"><span class="daily-bar-fill"{cost} style="height: {pct:.2}%"></span><span class="chart-tooltip" aria-hidden="true"><span class="chart-tooltip-main">{main}</span><span class="chart-tooltip-detail">{info}</span></span></span><span class="daily-bar-label{}">{label}</span></span>"#,info.replace(" | ",", "),classes(idx,n)).unwrap();
     }
     html.push_str("</div></div>");
     html
 }
 
-pub fn trend(data: &Usage, s: &Selection, partial: bool) -> String {
+pub fn trend(data: &Usage, s: &Selection, partial: bool, compact: bool) -> String {
     if matches!(s.kind.as_str(), "today" | "yesterday") {
         return String::new();
     }
@@ -164,13 +189,13 @@ pub fn trend(data: &Usage, s: &Selection, partial: bool) -> String {
             .zip(s.end)
             .is_some_and(|(a, b)| (b - a).num_days() >= 90);
     if !long {
-        let daily = bars(data, "day", partial);
+        let daily = bars(data, "day", partial, compact);
         return format!(
             r#"<section class="section" data-report-section="daily-cost"><h2>Daily Cost Trend</h2><div class="chart-scroll tooltip-chart-scroll">{daily}</div>{details}</section>"#
         );
     }
-    let week = bars(data, "week", partial);
-    let month = bars(data, "month", partial);
+    let week = bars(data, "week", partial, compact);
+    let month = bars(data, "month", partial, compact);
     format!(
         r#"<section class="section all-history-cost-trend" data-report-section="daily-cost"><h2>Cost Trend</h2><div class="cost-trend-interaction" role="radiogroup" aria-label="Cost trend period"><input class="cost-granularity-input" type="radio" name="cost-trend-granularity" id="cost-trend-week" value="week" aria-label="Group cost trend by week" checked><input class="cost-granularity-input" type="radio" name="cost-trend-granularity" id="cost-trend-month" value="month" aria-label="Group cost trend by month"><div class="cost-granularity-toolbar"><span class="cost-granularity-label">Group by</span><span class="cost-granularity-options"><label for="cost-trend-week">Week</label><label for="cost-trend-month">Month</label></span></div><div class="cost-trend-panels"><div class="cost-trend-panel cost-trend-week-panel"><div class="chart-scroll tooltip-chart-scroll">{week}</div></div><div class="cost-trend-panel cost-trend-month-panel"><div class="chart-scroll tooltip-chart-scroll">{month}</div></div></div></div>{details}</section>"#
     )

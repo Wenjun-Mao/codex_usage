@@ -123,8 +123,13 @@ impl Dashboard {
             complete,
         };
 
+        // The companion folds secondary data. Never reuse its presentation
+        // for standalone reports, workers or clients that did not opt in.
+        let compact = delivery == Delivery::Interactive
+            && first(query, "dashboard_layout") == Some("compact");
         let cache_key = digest(&json!([
             id.selected,
+            compact,
             current["last_capture_outcome"],
             current["image_backfill"],
             current["speed"]
@@ -141,18 +146,25 @@ impl Dashboard {
                     &current,
                     cache_key,
                     &id.selected,
+                    compact,
                 )?,
             };
             let speed = material.speed(query)?;
-            let (panel, allowance_nav) =
-                allowance::render(account, &selected, &id.selected, page.as_ref(), mode)
-                    .context("render allowance")?;
+            let (panel, allowance_nav) = allowance::panel(
+                account,
+                &selected,
+                &id.selected,
+                page.as_ref(),
+                mode,
+                compact,
+            )
+            .context("render allowance")?;
             let (chart, breakdown_nav) = usage_chart::render(
                 &tx,
                 &selected,
                 &material.data,
                 account,
-                complete,
+                usage_chart::Presentation { complete, compact },
                 &id.chart,
                 detail.as_ref(),
             )

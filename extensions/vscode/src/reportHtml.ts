@@ -37,10 +37,9 @@ export function decorateUsageReport(html: string, state: ControlState, cspSource
   // through untouched unless the collector also put notices in that tail.
   const end = html.lastIndexOf("</main>");
   const charts = html.indexOf('<section class="section usage-breakdown"');
-  const split = charts >= 0 && charts < end && !html.includes('class="notice', charts)
-    && !html.includes("allowance-warning", charts) ? charts : end;
-  const { content, footer } = split < 0 ? { content: html, footer: "" }
-    : collectUsageWarnings(html.slice(0, split), state, retained?.error);
+  const split = charts >= 0 && charts < end ? charts : end;
+  const { content, issued, footer } = split < 0 ? { content: html, issued: "", footer: "" }
+    : collectUsageWarnings(html.slice(0, split), state, retained?.error, html.slice(split, end));
   const status = retained
     ? `<span role="status" class="cu-retained">${retained.error ? "" : "Refreshing usage · "}Last verified ${escapeHtml(new Date(retained.verifiedAt).toLocaleString())}</span>`
     : undefined;
@@ -49,7 +48,7 @@ export function decorateUsageReport(html: string, state: ControlState, cspSource
     .replace(/<head\b[^>]*>/i, head => head + companionCsp(cspSource))
     .replace(/<\/head>/i, end => companionStyle() + end)
     .replace(/<main\b[^>]*>/i, main => main + chrome);
-  return split < 0 ? head : head + html.slice(split, end) + footer + html.slice(end);
+  return split < 0 ? head : head + issued + footer + html.slice(end);
 }
 
 export function retainUsageReport(html: string, state: ControlState, cspSource: string,

@@ -279,7 +279,7 @@ fn project(group: &Group) -> String {
     )
 }
 
-pub fn render(data: &Usage) -> String {
+pub fn render(data: &Usage, compact: bool) -> String {
     let mut s=r#"<section class="section project-economics" data-report-section="project-economics" aria-labelledby="project-economics-heading">"#.to_string();
     if data.projects.is_empty() {
         s.push_str(r#"<h2 id="project-economics-heading">Project Economics</h2><p class="muted">No positive ledger usage is available for project economics.</p></section>"#);
@@ -287,10 +287,27 @@ pub fn render(data: &Usage) -> String {
     }
     s.push_str(r#"<div class="project-economics-heading"><div><h2 id="project-economics-heading">Project Economics</h2><p class="muted">Turn measures use selected responses with a non-empty turn ID. Per-model measures use that model&#x27;s own usage. Response cost averages use fully priced responses; turn cost averages use fully priced turns. Token totals include input (including cached input) and output.</p></div><span class="project-economics-source">Ledger only</span></div>"#);
     let e = &data.all.economics;
-    write!(s,r#"<section class="project-economics-benchmark" aria-label="Weighted all-project benchmark"><div class="project-economics-benchmark-heading"><strong>Weighted all-project benchmark</strong><span>{} measured turns</span></div>{}</section><div class="project-economics-projects" aria-label="Project economics details">"#,number(e.metrics.turn_count),metrics(e,true)).unwrap();
+    write!(s,r#"<section class="project-economics-benchmark" aria-label="Weighted all-project benchmark"><div class="project-economics-benchmark-heading"><strong>Weighted all-project benchmark</strong><span>{} measured turns</span></div>{}</section>"#,number(e.metrics.turn_count),metrics(e,true)).unwrap();
+    if compact {
+        let count = data.projects.len();
+        let noun = if count == 1 { "project" } else { "projects" };
+        write!(
+            s,
+            r#"<details class="project-economics-list"><summary>{} {noun}</summary>"#,
+            number(count)
+        )
+        .unwrap();
+    }
+    s.push_str(
+        r#"<div class="project-economics-projects" aria-label="Project economics details">"#,
+    );
     for (_, g) in data.by_tokens() {
         s.push_str(&project(g));
     }
-    s.push_str("</div></section>");
+    s.push_str("</div>");
+    if compact {
+        s.push_str("</details>");
+    }
+    s.push_str("</section>");
     s
 }

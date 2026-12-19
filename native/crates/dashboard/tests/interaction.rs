@@ -51,6 +51,106 @@ fn db_path(t: &tempfile::TempDir) -> PathBuf {
 }
 
 #[test]
+fn compact_report_folds_only_unrequested_details_and_keeps_the_same_actions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = db_path(&dir);
+    setup(&path)?;
+    let mut d = Dashboard::default();
+    let mut q = invitation();
+    let classic = request(&mut d, &path, &q)?;
+    q.insert("dashboard_layout".into(), vec!["compact".into()]);
+    let folded = request(&mut d, &path, &q)?;
+    let html = folded["html"].as_str().unwrap();
+    assert!(html.contains(r#"class="comparison-tokens""#));
+    assert!(
+        !classic["html"]
+            .as_str()
+            .unwrap()
+            .contains(r#"class="comparison-tokens""#)
+    );
+    let (before, projects) = html
+        .split_once(r#"<details class="project-economics-list"><summary>1 project</summary>"#)
+        .unwrap();
+    assert!(before.contains("Weighted all-project benchmark"));
+    assert!(projects.contains("Unit &lt;script&gt;"));
+    let (plot, details) = projects
+        .split_once(r#"<details class="ub-details"><summary>Details</summary>"#)
+        .unwrap();
+    assert!(plot.contains("ub-axis-linked"));
+    assert!(!plot.contains("Selected range:"));
+    for label in [
+        "Selected range:",
+        "Inspect every hour occurrence",
+        "All selected-range project/model values",
+        "Selected range totals:",
+    ] {
+        assert!(details.contains(label), "missing {label}");
+    }
+    assert_eq!(
+        folded["breakdown_navigation"],
+        classic["breakdown_navigation"]
+    );
+    assert_eq!(request(&mut d, &path, &q)?["html"], folded["html"]);
+    let actions = folded["breakdown_navigation"]["actions"]
+        .as_array()
+        .unwrap();
+    let hour = actions
+        .iter()
+        .find(|a| {
+            a["state"]["detail"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("hour:"))
+        })
+        .unwrap();
+    q.insert("breakdown_action".into(), vec![hour.to_string()]);
+    let selected = request(&mut d, &path, &q)?;
+    let (_, opened) = selected["html"]
+        .as_str()
+        .unwrap()
+        .split_once(r#"<details class="ub-details" open><summary>Details</summary>"#)
+        .unwrap();
+    assert!(opened.contains("Exact detail"));
+    // Reuse in the opposite direction must not fold a legacy client's report.
+    assert_eq!(
+        request(&mut d, &path, &invitation())?["html"],
+        classic["html"]
+    );
+    Ok(())
+}
+
+#[test]
+fn chart_annotations_are_opt_in_even_when_switching_layouts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = db_path(&dir);
+    setup(&path)?;
+    // The shared November fixture predates the first 6.3 Astra rate.
+    usage_ledger::open_writer(&path)?.execute(
+        "UPDATE ledger_models SET model_key = 'gpt-6.1-terra' WHERE model_id = 1",
+        [],
+    )?;
+    let mut d = Dashboard::default();
+    for (range, marker) in [
+        ("7d", "data-cost="),
+        ("yesterday", r#"<p class="empty-chart""#),
+    ] {
+        let mut q = invitation();
+        q.insert("range".into(), vec![range.into()]);
+        let classic = request(&mut d, &path, &q)?;
+        assert!(!classic["html"].as_str().unwrap().contains(marker));
+        q.insert("dashboard_layout".into(), vec!["compact".into()]);
+        assert!(
+            request(&mut d, &path, &q)?["html"]
+                .as_str()
+                .unwrap()
+                .contains(marker)
+        );
+        q.remove("dashboard_layout");
+        assert_eq!(request(&mut d, &path, &q)?["html"], classic["html"]);
+    }
+    Ok(())
+}
+
+#[test]
 fn navigation_is_bound_to_the_snapshot_and_explicit_actions() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = db_path(&dir);

@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+## 3.1.0 - 2026-12-18
+
 - Keep the full Usage report in one view. Collect warnings at the bottom
   of Usage and Storage and put explanations next to their section headings.
 - Use the calendar and theme controls in the dashboard. CSV export and
   project selection stay in the Command Palette. A saved project filter
   remains visible until you choose All Projects.
+- Show weekly allowance, reset time and daily pace together. Expand the
+  summary to inspect the full forecasts and allowance history.
+- Refresh chart colors, labels and controls. Fold individual Project Economics
+  rows and detailed usage readings by default, keeping the values available.
 
 ## 3.0.0 - 2026-12-18
 

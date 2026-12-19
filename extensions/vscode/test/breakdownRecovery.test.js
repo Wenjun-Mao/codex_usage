@@ -44,7 +44,7 @@ test("authenticated transport recovers pruned R1 scope under cached R1 status; m
     assert.equal(query.get("breakdown_action"), JSON.stringify(action));
     assert.deepEqual(await navigation.report(client, query), r2);
     assert.equal(calls.length, 2);
-    assert.equal(calls[1], "/v1/report?range=today&allowance_history=deferred");
+    assert.equal(calls[1], "/v1/report?range=today&allowance_history=deferred&dashboard_layout=compact");
     const bad = new URLSearchParams({ range: "today", breakdown_action: JSON.stringify({ ...action, extra: true }) });
     await assert.rejects(navigation.report(client, bad), error => error instanceof AgentRequestError && error.status === 400);
     assert.equal(calls.length, 3);

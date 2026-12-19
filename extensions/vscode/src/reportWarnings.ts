@@ -21,7 +21,9 @@ export function warningsFooter(state: ControlState, notes: string[]): string {
   return `<footer class="cu-warnings" aria-labelledby="cu-warnings-title"><h2 id="cu-warnings-title">${icon("triangle-alert")}Warnings</h2><ul>${rows}</ul></footer>`;
 }
 
-export function collectUsageWarnings(html: string, state: ControlState, refreshError?: string) {
+const chartIssue = /<p class="ub-note">((?:(?:Weekly|Balance) overlay unavailable:|Conflicting account readings )[^<]+)<\/p>/g;
+
+export function collectUsageWarnings(html: string, state: ControlState, refreshError?: string, charts = "") {
   const notes: string[] = [];
   if (refreshError) {
     notes.push(`<strong>Refresh failed.</strong> ${escapeHtml(refreshError)} <a href="command:codexUsage.refreshDashboard">Retry loading view</a>`);
@@ -30,7 +32,7 @@ export function collectUsageWarnings(html: string, state: ControlState, refreshE
     notes.push(note);
     return "";
   }
-  const content = html.replace(ledger, take)
+  const collect = (part: string) => part.replace(ledger, take)
     .replace(pricing, take)
     .replace(quota, (_match, note) => take(_match, `<strong>Plan Allowance.</strong> ${note}`))
     .replace(images, (_match, empty, note) => {
@@ -38,5 +40,10 @@ export function collectUsageWarnings(html: string, state: ControlState, refreshE
       return empty + "</p>";
     })
     .replace(projects, take);
-  return { content, footer: warningsFooter(state, notes) };
+  const content = collect(html);
+  // Only run the general pass on chart data when a collector placed a notice there.
+  const tail = charts.replace(chartIssue, (match, note) =>
+    take(match, `<strong>Usage &amp; Allowance Breakdown.</strong> ${note}`));
+  const issued = tail.includes('class="notice') || tail.includes("allowance-warning") ? collect(tail) : tail;
+  return { content, issued, footer: warningsFooter(state, notes) };
 }

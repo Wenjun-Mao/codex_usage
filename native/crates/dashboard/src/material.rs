@@ -25,6 +25,7 @@ impl Material {
         status: &Value,
         key: String,
         scope: &str,
+        compact: bool,
     ) -> Result<Self> {
         let filter = Filter {
             start_us: s.start_us,
@@ -45,7 +46,7 @@ impl Material {
         let overview = speed.report()?;
         let mut before = summary::kpis(&data, s, partial);
         before += &coverage::moves(db, s)?;
-        let mut after = economics::render(&data);
+        let mut after = economics::render(&data, compact);
         let image_filter = Filter {
             projects: s.image_projects(),
             ..filter
@@ -54,11 +55,11 @@ impl Material {
             .context("prepare image summary")?;
         after += &images.0;
         after.push_str(r#"<div class="dashboard-grid">"#);
-        after += &temporal::trend(&data, s, partial);
-        after += &temporal::heatmap(&data, partial);
+        after += &temporal::trend(&data, s, partial, compact);
+        after += &temporal::heatmap(&data, partial, compact);
         after.push_str("</div>");
         after += &summary::activity(&data);
-        after += &comparison::render(&data, &overview, &partial_notice);
+        after += &comparison::render(&data, &overview, &partial_notice, compact);
         Ok(Self {
             key,
             data,

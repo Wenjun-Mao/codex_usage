@@ -22,6 +22,7 @@ pub fn target(state: &State, b: &Bucket) -> State {
 }
 
 struct Plot<'a> {
+    compact: bool,
     unit: &'a str,
     domain: Span,
     maximum: f64,
@@ -30,13 +31,50 @@ struct Plot<'a> {
     hits: String,
 }
 
-fn horizontal(domain: Span, bounds: Span) -> (f64, f64) {
+fn horizontal(domain: Span, bounds: Span, compact: bool) -> (f64, f64) {
     // Subtract durations before normalizing. Subtracting two scaled
     // positions can push a one-pixel bar below the resolution threshold.
-    let width =
+    let half_slot =
         (bounds.end - bounds.start) as f64 / (domain.end - domain.start).max(1) as f64 * 360.;
-    let x = domain.fraction(bounds.start) * 720. + width / 2.;
-    (x, width)
+    // Keep short ranges at most as wide as a bar in a typical seven-day
+    // view. Marks, tooltip targets and incomplete flags share the midpoint.
+    let start = domain.fraction(bounds.start) * 720.;
+    if compact && half_slot > 720. / 14. {
+        let width = 720. / 14.;
+        (start + half_slot - width / 2., width)
+    } else {
+        (start + half_slot / 2., half_slot)
+    }
+}
+
+#[test]
+fn sparse_bars_keep_their_time_centers_without_stretching() {
+    for count in [1, 2, 3, 7, 24] {
+        let domain = Span {
+            start: 0,
+            end: count,
+        };
+        for start in 0..count {
+            let (x, w) = horizontal(
+                domain,
+                Span {
+                    start,
+                    end: start + 1,
+                },
+                true,
+            );
+            let expected = (start as f64 + 0.5) * 720. / count as f64;
+            assert!((x + w / 2. - expected).abs() < 1e-9);
+            assert!((w - 360. / count.max(7) as f64).abs() < 1e-9);
+            let bounds = Span {
+                start,
+                end: start + 1,
+            };
+            let (left, width) = horizontal(domain, bounds, false);
+            assert!((left + width / 2. - expected).abs() < 1e-9);
+            assert!((width - 360. / count as f64).abs() < 1e-9);
+        }
+    }
 }
 
 #[test]
@@ -53,6 +91,7 @@ fn one_pixel_width_stays_on_the_bar_side_of_the_threshold() {
                 end: days * day,
             },
             bucket,
+            true,
         )
     };
     assert_eq!(measure(360), (24.5, 1.0));
@@ -63,7 +102,7 @@ fn one_pixel_width_stays_on_the_bar_side_of_the_threshold() {
 impl Plot<'_> {
     fn bucket(&mut self, b: &Bucket, bar: &Bar, context: &str, href: &str) {
         let unit = self.unit;
-        let (x, width) = horizontal(self.domain, b.bounds);
+        let (x, width) = horizontal(self.domain, b.bounds, self.compact);
         let center = x + width / 2.;
         let mut bottom = 180.;
         let Bar {
@@ -144,6 +183,7 @@ pub fn render(
     tz: Tz,
     composition: &Composition,
     layer: Layer,
+    compact: bool,
 ) -> String {
     let state = nav.state;
     let unit = state.metric.as_str();
@@ -153,6 +193,7 @@ pub fn render(
         .map(|bar| bar.total)
         .fold(0., f64::max);
     let mut plot = Plot {
+        compact,
         unit,
         domain,
         maximum: axis::ceiling(max),

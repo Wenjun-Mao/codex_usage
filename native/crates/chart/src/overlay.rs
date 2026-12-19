@@ -77,10 +77,10 @@ fn unavailable(title: &str) -> String {
 }
 
 impl Layer {
-    pub fn build(account: &Account, span: Span, tz: Tz, kind: &str) -> Result<Self> {
+    pub fn build(account: &Account, span: Span, tz: Tz, kind: &str, brief: bool) -> Result<Self> {
         let mut layer = Self::default();
         match kind {
-            "weekly" => layer.weekly(account, span, tz)?,
+            "weekly" => layer.weekly(account, span, tz, brief)?,
             "balance" => layer.balance(account, span, tz)?,
             _ => return Ok(layer),
         }
@@ -124,7 +124,7 @@ impl Layer {
         let title = attr(text);
         write!(self.marks,r#"<circle class="ub-account-point" data-boundary="{}" data-latest="{latest}" data-at="{:.6}" cx="{x:.3}" cy="{y:.3}" r="{r}" fill="{color}" stroke="{color}" role="img" aria-label="{title}"><title>{title}</title></circle>"#,p.boundary,seconds(p.at)).unwrap();
     }
-    fn weekly(&mut self, account: &Account, span: Span, tz: Tz) -> Result<()> {
+    fn weekly(&mut self, account: &Account, span: Span, tz: Tz, brief: bool) -> Result<()> {
         self.name = "Weekly allowance remaining · account-wide · right axis · 0–100%".into();
         self.axis = "<span>100%</span><span>50%</span><span>0%</span>".into();
         let (points, conflicts) = reduction::weekly(account, span, tz)?;
@@ -149,7 +149,9 @@ impl Layer {
         for key in order {
             let (p, color) = series[&key];
             let value = remaining(p.point);
-            let label = if compact {
+            let label = if compact && brief {
+                format!("{value} remaining")
+            } else if compact {
                 format!("Latest: {value}")
             } else {
                 format!(

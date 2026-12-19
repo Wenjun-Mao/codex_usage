@@ -70,13 +70,23 @@ fn chart_credits(n: f64) -> String {
     }
 }
 
-fn value(t: &Totals) -> String {
-    let mut v = format!(
-        "{} | ${:.2} | {} cr",
-        short(t.total()),
-        t.usd,
-        chart_credits(t.credits)
-    );
+fn value(t: &Totals, compact: bool) -> String {
+    let tokens = short(t.total());
+    let credits = chart_credits(t.credits);
+    let mut v = if compact {
+        format!(
+            concat!(
+                r#"<span class="comparison-tokens">{}</span>"#,
+                r#"<span class="comparison-divider"> | </span>"#,
+                r#"<span class="comparison-cost">${:.2}</span>"#,
+                r#"<span class="comparison-divider"> | </span>"#,
+                r#"<span>{} cr</span>"#,
+            ),
+            tokens, t.usd, credits
+        )
+    } else {
+        format!("{tokens} | ${:.2} | {credits} cr", t.usd)
+    };
     if t.unpriced() > 0 {
         write!(v, " | {} API excl.", short(t.unpriced())).unwrap();
     }
@@ -130,10 +140,10 @@ impl Scale {
     }
 }
 
-fn models(data: &Usage, bs: &[Bucket], partial: bool) -> String {
+fn models(data: &Usage, bs: &[Bucket], partial: bool, compact: bool) -> String {
     let title = "Model mix by total tokens";
     if bs.is_empty() {
-        return empty(title, &no_data(partial, ""));
+        return empty(title, &no_data(partial, ""), compact);
     }
     let rows: Vec<_> = bs.iter().map(|b| b.sum(&data.all, None)).collect();
     let scale = rows.iter().fold(Scale::default(), Scale::max);
@@ -141,7 +151,7 @@ fn models(data: &Usage, bs: &[Bucket], partial: bool) -> String {
     for (b, t) in bs.iter().zip(&rows) {
         let label = &b.label;
         let tip = detail(t, None);
-        write!(html,r#"<div class="model-mix-row"><span class="breakdown-bar-label">{label}</span><div class="model-mix-track"><span class="model-mix-fill model-color-slot-{}" style="{}" tabindex="0" aria-label="{label}, {}"><span class="chart-tooltip" aria-hidden="true"><span class="chart-tooltip-main">{label}</span><span class="chart-tooltip-detail">{tip}</span></span></span></div><span class="breakdown-bar-value">{}</span></div>"#,b.color,scale.widths(t),tip.replace(" | ",", "),value(t)).unwrap();
+        write!(html,r#"<div class="model-mix-row"><span class="breakdown-bar-label">{label}</span><div class="model-mix-track"><span class="model-mix-fill model-color-slot-{}" style="{}" tabindex="0" aria-label="{label}, {}"><span class="chart-tooltip" aria-hidden="true"><span class="chart-tooltip-main">{label}</span><span class="chart-tooltip-detail">{tip}</span></span></span></div><span class="breakdown-bar-value">{}</span></div>"#,b.color,scale.widths(t),tip.replace(" | ",", "),value(t, compact)).unwrap();
     }
     html.push_str("</div>");
     html
@@ -180,12 +190,12 @@ fn role(html: &mut String, g: &Group, bs: &[Bucket], i: usize, scale: &Scale) {
     html.push_str("</div></div></div></div>");
 }
 
-fn projects(data: &Usage, bs: &[Bucket], partial: bool) -> String {
+fn projects(data: &Usage, bs: &[Bucket], partial: bool, compact: bool) -> String {
     let title = "Top projects by total tokens";
     let mut groups = data.by_tokens();
     groups.truncate(12);
     if groups.is_empty() {
-        return empty(title, &no_data(partial, ""));
+        return empty(title, &no_data(partial, ""), compact);
     }
     let scale = [0, 1].map(|i| {
         groups
@@ -204,7 +214,7 @@ fn projects(data: &Usage, bs: &[Bucket], partial: bool) -> String {
         write!(
             html,
             r#"<span class="breakdown-bar-value" role="cell">{}</span></div>"#,
-            value(&g.total)
+            value(&g.total, compact)
         )
         .unwrap();
     }
@@ -216,12 +226,12 @@ fn projects(data: &Usage, bs: &[Bucket], partial: bool) -> String {
     html
 }
 
-pub fn render(data: &Usage, speed: &SpeedReport, notice: &str) -> String {
+pub fn render(data: &Usage, speed: &SpeedReport, notice: &str, compact: bool) -> String {
     let partial = !notice.is_empty();
     let bs = buckets(data);
-    let projects = projects(data, &bs, partial);
+    let projects = projects(data, &bs, partial, compact);
     let project_table = tables::folded(tables::aggregate("Project", data, partial));
-    let models = models(data, &bs, partial);
+    let models = models(data, &bs, partial, compact);
     let model_table = tables::folded(tables::models(data, speed, partial));
     format!(
         r#"<section class="usage-comparison" aria-label="Usage chart comparison"><input class="comparison-scale-input" type="radio" name="usage-chart-scale" id="compare-scale-tokens" value="tokens"><input class="comparison-scale-input" type="radio" name="usage-chart-scale" id="compare-scale-cost" value="cost" checked><div class="comparison-scale-toolbar"><span class="comparison-scale-label">Compare by</span><span class="comparison-scale-options" role="group" aria-label="Compare chart bars by"><label for="compare-scale-tokens">Tokens</label><label for="compare-scale-cost">API cost</label></span></div><div class="comparison-charts"><section class="section" data-report-section="project-breakdown"><h2>Project Breakdown</h2><p class="muted section-help">Root task token usage includes side chats stored in the parent task.</p>{notice}<div class="chart-scroll tooltip-chart-scroll">{projects}</div>{project_table}</section><section class="section" data-report-section="model-mix"><h2>Model Mix</h2><div class="chart-scroll tooltip-chart-scroll">{models}</div>{model_table}</section></div></section><!-- observed-speed -->"#

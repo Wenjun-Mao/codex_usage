@@ -62,7 +62,18 @@ pub fn show(db: &Connection, s: &Selection, state: Option<&Value>) -> Result<(St
     };
     Engine::default().visit(snapshot, |account| {
         let data = summarize(db, s, account.prices())?;
-        usage_chart::render(db, s, &data, account, true, "fixture", state)
+        usage_chart::render(
+            db,
+            s,
+            &data,
+            account,
+            usage_chart::Presentation {
+                complete: true,
+                compact: false,
+            },
+            "fixture",
+            state,
+        )
     })
 }
 
