@@ -163,7 +163,7 @@ fn truncated_appended_conflicting_and_corrupt_archives_do_not_replace_a_single_r
 
 #[test]
 fn rejects_cross_owner_overlap_as_well_as_lost_suffix_and_stale_inputs() {
-    for fault in ["overlap", "rewrite", "switch"] {
+    for fault in ["overlap", "rewrite", "rewrite-and-grow", "switch"] {
         let (f, zst, page) = setup_gap(false);
         let mut queue = ArchiveRecovery::default();
         if fault == "overlap" {
@@ -181,7 +181,14 @@ fn rejects_cross_owner_overlap_as_well_as_lost_suffix_and_stale_inputs() {
         );
         assert!(queue.pending());
         if fault == "rewrite" {
-            fs::write(page, "short").unwrap();
+            fs::write(&page, "short").unwrap();
+        }
+        if fault == "rewrite-and-grow" {
+            // Same owner and valid counters, but not a byte-for-byte append.
+            let mut rows = fs::read(&page).unwrap();
+            rows.insert(0, b' ');
+            fs::write(&page, rows).unwrap();
+            append(&page, &[counter(190, 40, 7)]);
         }
         if fault == "switch" {
             let copy = zst.with_extension("copy");

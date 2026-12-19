@@ -182,15 +182,8 @@ impl Ready {
             return Ok(false);
         }
         let next = self.job.chain.appended()?;
-        let offset = self.parsed.guards.offset;
-        let windows = next.windows(offset, &mut 0)?;
-        ensure!(
-            windows.guards(offset) == self.parsed.guards,
-            "archive prefix changed"
-        );
-        replay.timing.extend_size(next.stamp.size, &windows.tail)?;
-        self.job.chain.pins[0] = next.clone();
-        replay.inventory.files[0] = next;
+        replay.extend(next.clone(), &self.parsed.guards)?;
+        self.job.chain.pins[0] = next;
         Ok(true)
     }
 

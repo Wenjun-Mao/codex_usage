@@ -1,7 +1,8 @@
+use super::chain::Leaf;
 use crate::{
     counters::Usage,
     history::{Baseline, History},
-    inventory::{Guards, Input, Inventory},
+    inventory::{Guards, Input, Inventory, Source},
     parser::{Parsed, Record, parse},
     project::Project,
     reader::MAX_ROW,
@@ -100,14 +101,16 @@ pub(super) struct Replay {
     pub inventory: Inventory,
     pub opening: Baseline,
     pub timing: usage_signals::ArchiveTiming,
-    pinned: Option<(Input, Guards)>,
+    input: Input,
+    expected: Guards,
     last_counter: Option<u64>,
     pub(super) partial: Option<Parsed>,
     bytes: usize,
 }
 
 impl Replay {
-    pub fn new(leaf: crate::inventory::Source, opening: Baseline) -> Result<Self> {
+    pub fn new(pinned: Leaf, opening: Baseline) -> Result<Self> {
+        let leaf = pinned.source;
         let timing = usage_signals::ArchiveTiming::new(
             leaf.dir.parent().context("archive home")?,
             leaf.stem(),
@@ -126,11 +129,29 @@ impl Replay {
             inventory,
             opening,
             timing,
-            pinned: None,
+            input: pinned.input,
+            expected: pinned.guards,
             last_counter: None,
             partial: None,
             bytes: 0,
         })
+    }
+
+    pub fn extend(&mut self, next: Source, prefix: &Guards) -> Result<()> {
+        let mut input = next.open()?;
+        let windows = input.windows(prefix.offset, &mut 0)?;
+        ensure!(
+            windows.guards(prefix.offset) == *prefix,
+            "archive prefix changed"
+        );
+        let size = next.stamp.size;
+        let expected = input.windows(size, &mut 0)?.guards(size);
+        next.check(&input)?;
+        self.timing.extend_size(size, &windows.tail)?;
+        self.inventory.files[0] = next;
+        self.input = input;
+        self.expected = expected;
+        Ok(())
     }
 
     // Discard raw bytes after every parse. A restart or changed file drops
@@ -140,17 +161,10 @@ impl Replay {
         // A live continuation can grow during a multi-gigabyte scan. Read
         // only its pinned extent, then require the same original windows and
         // a separate verified extension before the writer can publish it.
-        if self.pinned.is_none() {
-            let mut input = source.open()?;
-            let extent = source.stamp.size;
-            let guards = input.windows(extent, &mut 0)?.guards(extent);
-            source.check(&input)?;
-            self.pinned = Some((input, guards));
-        }
         let mut history = History::new(&self.inventory);
         history.archive = Some(&self.opening);
         history.projection = Some(Projection {
-            input: &mut self.pinned.as_mut().unwrap().0,
+            input: &mut self.input,
             timing: &mut self.timing,
             last_counter: &mut self.last_counter,
             bytes: &mut self.bytes,
@@ -186,7 +200,7 @@ impl Replay {
             if !self.partial.as_ref().unwrap().more {
                 let parsed = self.partial.take().unwrap();
                 ensure!(
-                    parsed.guards == self.pinned.take().unwrap().1
+                    parsed.guards == self.expected
                         && parsed.state.history_gap_ordinal.is_none()
                         && !parsed.state.history_baseline_pending
                         && parsed.state.row_drain == json!({}),

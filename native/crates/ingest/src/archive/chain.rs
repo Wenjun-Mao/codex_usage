@@ -1,7 +1,7 @@
 use super::{index::Index, stream::Frame};
 use crate::{
     history::{self, Baseline},
-    inventory::{Source, WINDOW, read_at, uuid},
+    inventory::{Guards, Input, Source, uuid},
     state::{Boundary, Metadata},
 };
 use anyhow::{Context, Result, ensure};
@@ -11,10 +11,18 @@ use std::{path::Path, time::Instant};
 const MAX_CHAIN_BYTES: u64 = 12 << 30;
 const SLICE: u64 = 128 << 20;
 
+// Bind the descriptor and byte range before dispatch. A live writer can append
+// between any two steps, including while we are still decoding the predecessor.
+pub(super) struct Leaf {
+    pub source: Source,
+    pub input: Input,
+    pub guards: Guards,
+}
+
 pub(super) struct Chain {
     pub pins: Vec<Source>,
     pub index: Index,
-    pub leaf: Option<Source>,
+    leaf: Option<Leaf>,
     pub frame: Option<Box<Frame>>,
     parts: Vec<Baseline>,
     next: Option<Boundary>,
@@ -46,9 +54,11 @@ impl Chain {
     }
 
     fn set_leaf(&mut self, source: Source) -> Result<()> {
-        let mut f = source.open()?;
-        let prefix = read_at(&mut f, 0, WINDOW.min(source.stamp.size), &mut 0)?;
-        let head = prefix
+        let mut input = source.open()?;
+        let size = source.stamp.size;
+        let windows = input.windows(size, &mut 0)?;
+        let head = windows
+            .head
             .split_inclusive(|b| *b == b'\n')
             .next()
             .context("empty archive")?;
@@ -61,25 +71,19 @@ impl Chain {
                 && !meta.identity(source.id.as_ref())?.1,
             "not a paginated continuation"
         );
-        ensure!(
-            read_at(&mut f, source.stamp.size - 1, 1, &mut 0)? == b"\n",
-            "unfinished leaf"
-        );
-        source.check(&f)?;
+        ensure!(windows.tail.last() == Some(&b'\n'), "unfinished leaf");
+        source.check(&input)?;
         self.next = Some(meta.history_base.context("no predecessor")?);
-        self.leaf = Some(source);
+        self.leaf = Some(Leaf {
+            source,
+            input,
+            guards: windows.guards(size),
+        });
         Ok(())
     }
 
-    pub fn current_leaf(&mut self) -> Result<Source> {
-        let mut leaf = self.leaf.take().context("missing archive leaf")?;
-        if leaf.compressed.is_none() && leaf.stable().is_err() {
-            // The parser must still bind the new header to the exact same
-            // reference and owner before accepting any of its records.
-            leaf = self.appended()?;
-            self.pins[0] = leaf.clone();
-        }
-        Ok(leaf)
+    pub fn current_leaf(&mut self) -> Result<Leaf> {
+        self.leaf.take().context("missing archive leaf")
     }
 
     pub fn appended(&self) -> Result<Source> {
@@ -172,4 +176,36 @@ impl Chain {
             }
         }
     }
+}
+
+#[test]
+fn append_before_worker_start_keeps_the_selected_extent() -> Result<()> {
+    use std::{fs, io::Write};
+
+    const TASK: &str = "11111111-1111-4111-8111-111111111111";
+    const PAGE: &str = "22222222-2222-4222-8222-222222222222";
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    fs::create_dir_all(home.join("sessions"))?;
+    let path = home.join(format!(
+        "sessions/rollout-2026-12-17T12-00-00-{TASK}_{PAGE}.jsonl"
+    ));
+    let header = serde_json::json!({
+        "type":"session_meta", "ordinal":2, "timestamp":"2026-12-17T17:00:00Z",
+        "payload":{"id":TASK, "history_mode":"paginated",
+            "history_base":{"thread_id":TASK,"end_ordinal_exclusive":2,"end_byte_offset":50}}
+    });
+    fs::write(&path, format!("{header}\n"))?;
+    let mut chain = Chain::begin(Index::load(&home, &home)?, &path, PAGE)?;
+    let before = chain.pins[0].stamp;
+    writeln!(fs::OpenOptions::new().append(true).open(&path)?, "{{}}")?;
+    let mut leaf = chain.current_leaf()?;
+    assert_eq!(chain.pins[0].stamp, before);
+    assert_eq!(leaf.source.stamp, before);
+    assert_eq!(
+        leaf.input.windows(before.size, &mut 0)?.guards(before.size),
+        leaf.guards
+    );
+    assert_eq!(chain.appended()?.stamp.size, before.size + 3);
+    Ok(())
 }
