@@ -100,10 +100,9 @@ function verifiedLoad(data, opt, sections, offset) {
   const first = text.base + start - text.start;
   const target = first + 504 + data.readInt32LE(offset);
   const other = first + 511 + data.readInt32LE(offset + 7);
-  // Two consecutive 64-bit loads, one zero-initialized and one file-backed.
-  const boundary = globals.base + globals.size;
-  if (first % 16 || target % 8 || other % 8 || other < globals.base || other + 8 > boundary
-    || target < boundary || target + 8 > globals.base + globals.virtual) return false;
+  // Both 64-bit loads resolve to known zero-initialized globals in this layout.
+  if (first % 16 || target !== globals.base + 0x7208 || other !== globals.base + 0x6ae0
+    || other < globals.base + globals.size || target + 8 > globals.base + globals.virtual) return false;
   // Require the PE exception directory and a unique function/unwind record.
   const directory = opt + 112 + 3 * 8;
   const length = data.readUInt32LE(directory + 4);
@@ -122,7 +121,7 @@ function verifiedLoad(data, opt, sections, offset) {
   const at = info.start + unwind;
   return data.toString("hex", at, at + 24) === "0124090024c220f01ee01cd01ac018701760165015300000"
     && createHash("sha256").update(data.subarray(start, end)).digest("hex") ===
-      "063cf4bbc8fd84ad56f428e36095b54a8bdc250dab9f613d51fa7c06eabf7791";
+      "6a0156aa391b4016954ffb4441f72f22cfa50b20fd5eb489329632130dba6af4";
 }
 
 function pe(data, signature) {
