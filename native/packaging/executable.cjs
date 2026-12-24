@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 
 // Only accept thin, directly launchable executables. Never invoke the candidate,
 // the OS loader or a dependency named by the image during inspection.
@@ -79,7 +80,52 @@ const allowedDlls = new Set((
   "vcruntime140 vcruntime140_1 wtsapi32"
 ).split(" ").map(name => name + ".dll"));
 
-function pe(data) {
+// In the Windows 3.1.3 layout a RIP-relative load has displacement
+// 0x005a5950 ("PYZ\0"). Verify the entire known function, not an opcode
+// pattern or the section name. Reference: native/qualification/release.md.
+function verifiedLoad(data, opt, sections, offset) {
+  const one = (name, flags) => {
+    const matches = sections.filter(s => s.name === name);
+    return matches.length === 1 && matches[0].flags === flags ? matches[0] : null;
+  };
+  const text = one(".text", 0x60000020);
+  const globals = one(".data", 0xc0000040);
+  const table = one(".pdata", 0x40000040);
+  const info = one(".rdata", 0x40000040);
+  if (!text || !globals || !table || !info) return false;
+  const start = offset - 500;
+  const end = start + 1528;
+  if (start < text.start || end > text.start + Math.min(text.size, text.virtual)
+    || sections.some(s => s !== text && s.start < end && s.start + s.size > start)) return false;
+  const first = text.base + start - text.start;
+  const target = first + 504 + data.readInt32LE(offset);
+  const other = first + 511 + data.readInt32LE(offset + 7);
+  // Two consecutive 64-bit loads, one zero-initialized and one file-backed.
+  const boundary = globals.base + globals.size;
+  if (first % 16 || target % 8 || other % 8 || other < globals.base || other + 8 > boundary
+    || target < boundary || target + 8 > globals.base + globals.virtual) return false;
+  // Require the PE exception directory and a unique function/unwind record.
+  const directory = opt + 112 + 3 * 8;
+  const length = data.readUInt32LE(directory + 4);
+  if (data.readUInt32LE(directory) !== table.base || length !== table.virtual
+    || length % 12 || length > table.size || !length) return false;
+  let unwind;
+  for (let p = table.start; p < table.start + length; p += 12) {
+    const begin = data.readUInt32LE(p);
+    const limit = data.readUInt32LE(p + 4);
+    if (begin >= first + 1528 || limit <= first) continue;
+    if (begin !== first || limit !== first + 1528 || unwind !== undefined) return false;
+    unwind = data.readUInt32LE(p + 8) - info.base;
+  }
+  if (unwind === undefined || unwind < 0 || unwind % 4
+    || unwind + 24 > Math.min(info.size, info.virtual)) return false;
+  const at = info.start + unwind;
+  return data.toString("hex", at, at + 24) === "0124090024c220f01ee01cd01ac018701760165015300000"
+    && createHash("sha256").update(data.subarray(start, end)).digest("hex") ===
+      "063cf4bbc8fd84ad56f428e36095b54a8bdc250dab9f613d51fa7c06eabf7791";
+}
+
+function pe(data, signature) {
   const header = data.readUInt32LE(0x3c);
   assert(data.readUInt16LE(0) === 0x5a4d && header >= 64 && header + 24 <= data.length
     && data.readUInt32LE(header) === 0x4550 && data.readUInt16LE(header + 4) === 0x8664
@@ -99,7 +145,9 @@ function pe(data) {
     const start = data.readUInt32LE(p + 20);
     assert(start + size <= data.length, "Truncated PE section");
     imageEnd = Math.max(imageEnd, start + size);
-    sections.push({ base, size, start, executable: !!(data.readUInt32LE(p + 36) & 0x20000000) });
+    const flags = data.readUInt32LE(p + 36);
+    sections.push({ base, size, start, executable: !!(flags & 0x20000000), flags,
+      virtual: data.readUInt32LE(p + 8), name: data.toString("latin1", p, p + 8).split("\0")[0] });
   }
   function locate(rva, size) {
     const matches = sections.filter(s => s.base <= rva && rva + size <= s.base + s.size);
@@ -111,6 +159,9 @@ function pe(data) {
   // Local unsigned builds only. No certificates/overlays, bound, delay or CLR imports.
   assert(imageEnd === data.length && [4, 11, 13, 14].every(i =>
     data.readBigUInt64LE(opt + 112 + i * 8) === 0n), "Unexpected PE overlay or directory");
+  if (signature !== undefined && !verifiedLoad(data, opt, sections, signature)) {
+    rejectMarker(data, "PYZ latin1", signature);
+  }
   const length = data.readUInt32LE(opt + 124);
   const { offset } = locate(data.readUInt32LE(opt + 120), length);
   const imports = [];
@@ -148,29 +199,32 @@ function markerLocation(data, offset) {
   return address;
 }
 
+function rejectMarker(data, kind, offset) {
+  assert.fail("Python runtime or packer marker: " + kind + " at " + markerLocation(data, offset));
+}
+
 function inspectExecutable(data, target) {
   assert(["darwin-arm64", "win32-x64"].includes(target), "Unsupported target");
   assert(data.length >= 256, "Truncated executable");
   const markers = /pyinstaller|_MEIPASS|libpython|pythonw?(?:\d+(?:\.\d+)*)?\.(?:exe|dll|framework|zip)|Py_Initialize|PyConfig_Init|base_library\.zip|__nuitka|python3?\s+-[cm]|\/bin\/python/i;
-  const reject = (kind, offset) => assert.fail("Python runtime or packer marker: " + kind +
-    " at " + markerLocation(data, offset));
   const cookie = data.indexOf(Buffer.from("4d45490c0b0a0b0e", "hex"));
-  if (cookie >= 0) reject("MEI", cookie);
+  if (cookie >= 0) rejectMarker(data, "MEI", cookie);
   // Only textual names are case-insensitive. Case-folding the four-byte
   // binary PYZ signature also matches addresses such as 0x00000001007a7970.
+  let signature;
   for (const [encoding, start, width] of [["latin1", 0, 1], ["utf16le", 0, 2], ["utf16le", 1, 2]]) {
     const value = data.toString(encoding, start);
     const match = markers.exec(value);
-    if (match) reject("name " + encoding, start + width * match.index);
+    if (match) rejectMarker(data, "name " + encoding, start + width * match.index);
     const index = value.indexOf("PYZ\0");
     if (index >= 0) {
       const offset = start + width * index;
-      // Include bounded native context for distinguishing instruction/data collisions.
-      const context = data.toString("hex", Math.max(0, offset - 12), offset + 16);
-      reject("PYZ " + encoding + " [" + context + "]", offset);
+      if (target !== "win32-x64" || width !== 1 || offset < 500 || offset + 1028 > data.length
+        || value.indexOf("PYZ\0", index + 1) !== -1) rejectMarker(data, "PYZ " + encoding, offset);
+      signature = offset;
     }
   }
-  return target === "darwin-arm64" ? macho(data) : pe(data);
+  return target === "darwin-arm64" ? macho(data) : pe(data, signature);
 }
 
 module.exports = { inspectExecutable };

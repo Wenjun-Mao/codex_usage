@@ -48,3 +48,27 @@ a live home or personal registration for service acceptance.
 Keep logs, VSIXs and receipts outside the source tree or in ignored output.
 Follow [qualified promotion](../../docs/release/qualified-promotion.md) for
 the complete producer inventory, retry rules and separate publishing step.
+
+## Windows archive-marker collision
+
+One Windows x64 load in the 3.1.3 collector encodes its displacement as
+the four bytes of the PYZ marker. A section name or opcode match is not
+proof. Require a single occurrence, the whole function's exact SHA-256,
+the PE exception record and matching unwind bytes, and both adjacent
+loads targeting the expected storage classes in writable, non-executable
+data. Any other occurrence, including UTF-16, still fails inspection.
+
+The reference was derived independently from the verified 3.0.0, 3.1.0,
+3.1.1 and 3.1.2 Windows packages. To reproduce, use each official collector
+from its release receipt. The zero-based exception directory indices are
+31558, 31579, 32861 and 33177, respectively. Each function is 1,528 bytes.
+In a scratch copy of each function, identify the 62 little-endian signed
+32-bit fields whose value plus the address just past the field resolves
+into the virtual extent of the data section. Add the same delta to each
+field, so the displacement at byte 500 becomes 0x005a5950. All four
+copies give the hash pinned in `native/packaging/executable.cjs`. Inspection
+does **not** normalize or change the candidate. Any code drift needs
+separate review. Replay the positive and negative cases against a verified
+3.1.3 Windows collector extracted from the VSIX, without launching it:
+
+`node native/packaging/executable.test.cjs /path/to/codex-usage-agent.exe`
