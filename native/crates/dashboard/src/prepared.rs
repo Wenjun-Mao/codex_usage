@@ -61,7 +61,14 @@ impl Slot {
                     .is_some_and(|t| t <= now.timestamp()),
             ));
         }
-        let hash = digest(&json!([VERSION, id.selected, query, authority, phases]));
+        let hash = digest(&json!([
+            VERSION,
+            usage_metrics::AUDIO_PRICING_REVISION,
+            id.selected,
+            query,
+            authority,
+            phases
+        ]));
         Some(Self {
             key: format!("{NS}{hash}"),
             at: now,

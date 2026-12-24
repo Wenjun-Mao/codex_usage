@@ -184,12 +184,13 @@ impl Replay {
             );
             history.projection.as_mut().unwrap().charge(
                 next.quota.projected_bytes()
-                    + serde_json::to_vec(&(&next.candidates, &next.images))?.len(),
+                    + serde_json::to_vec(&(&next.candidates, &next.images, &next.audio))?.len(),
             )?;
             if let Some(p) = self.partial.as_mut() {
                 p.records.extend(next.records);
                 p.candidates.extend(next.candidates);
                 p.images.extend(next.images);
+                p.audio.extend(next.audio);
                 p.quota.extend(next.quota);
                 p.guards = next.guards;
                 p.state = next.state;

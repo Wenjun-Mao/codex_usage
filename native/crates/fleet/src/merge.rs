@@ -1,13 +1,84 @@
 use crate::{
+    audio::{self, Audio},
     import::{import, shared_projects},
     projection::{self, Identities},
     sandbox::Sandbox,
-    wire::{Export, ImageState, Tables, encode},
+    wire::{Export, ImageState, Tables, encode, object},
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use std::{collections::HashMap, io::BufReader, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    io::BufReader,
+    path::Path,
+};
+
+#[derive(Default)]
+struct AudioState {
+    status: Option<&'static str>,
+    missing: bool,
+    calls: HashSet<String>,
+    owners: HashSet<String>,
+    receipts: HashSet<String>,
+    rows: i64,
+}
+
+impl AudioState {
+    fn include(&mut self, audio: Option<&Audio>) -> Result<bool> {
+        let Some(audio) = audio else {
+            self.missing = true;
+            return Ok(true);
+        };
+        // Replays within one host are candidates for the metrics reader. A
+        // collision with an earlier host must reject the whole projection.
+        if audio.events.iter().any(|r| {
+            self.calls.contains(&r.1)
+                || self.owners.contains(&r.2)
+                || (!r.3.is_empty() && self.receipts.contains(&r.3))
+        }) {
+            return Ok(false);
+        }
+        for row in &audio.events {
+            self.calls.insert(row.1.clone());
+            self.owners.insert(row.2.clone());
+            if !row.3.is_empty() {
+                self.receipts.insert(row.3.clone());
+            }
+        }
+        self.rows = self
+            .rows
+            .checked_add(audio.events.len().try_into()?)
+            .context("audio overflow")?;
+        self.status = Some(match (self.status, audio.status.as_str()) {
+            (Some("partial"), _) | (_, "partial") => "partial",
+            (Some("pending"), _) | (_, "pending") => "pending",
+            (None | Some("complete"), "complete") => "complete",
+            _ => anyhow::bail!("invalid audio coverage"),
+        });
+        Ok(true)
+    }
+
+    fn finish(self, db: &Connection) -> Result<()> {
+        let Some(status) = self.status else {
+            // A copied marker without its optional table is not evidence.
+            db.execute("delete from ledger_meta where key=?", [audio::KEY])?;
+            return Ok(());
+        };
+        // Count only sources with coverage. A markerless local table must
+        // never gain authority for stray rows from a supported peer's marker.
+        let rows: i64 = db.query_row(&format!("select count(*) {}", audio::TRUSTED), [], |r| {
+            r.get(0)
+        })?;
+        ensure!(rows == self.rows, "fleet audio accounting mismatch");
+        let status = if self.missing { "partial" } else { status };
+        db.execute(
+            "insert or replace into ledger_meta values (?,?)",
+            params![audio::KEY, json!({"status":status}).to_string()],
+        )?;
+        Ok(())
+    }
+}
 
 #[derive(Default, PartialEq)]
 struct Totals {
@@ -164,18 +235,28 @@ fn combine(
     let shared = shared_projects(tx)?;
     let mut expected = Totals::read(tx)?;
     let mut state = ImageState::read(tx)?;
+    let mut audio = AudioState::default();
     if remote_only {
         state.status = "complete".into();
+    } else {
+        let local = Audio::read(tx)?;
+        if let Some(local) = &local {
+            local.check()?;
+        }
+        audio.include(local.as_ref())?;
     }
     let mut capture = None;
     // One host in memory at a time. A collision on the second also discards
     // the first host's inserts and the unpublished local backup.
     for host in hosts {
         let mut data: Export = guard.read(&stage.join(format!("{host}.json")), |f| {
-            Ok(serde_json::from_reader(BufReader::new(f))?)
+            let mut input = serde_json::Deserializer::from_reader(BufReader::new(f));
+            let data = object(&mut input)?;
+            input.end()?;
+            Ok(data)
         })?;
         data.validate(false)?;
-        if !ids.extend_disjoint(&data.tables) {
+        if !ids.extend_disjoint(&data.tables) || !audio.include(data.audio.as_ref())? {
             return Ok(None);
         }
         if remote_only {
@@ -183,8 +264,9 @@ fn combine(
         }
         expected.add(&data.tables)?;
         state.combine(data.image)?;
-        import(tx, host, data.tables, &shared)?;
+        import(tx, host, data.tables, data.audio, &shared)?;
     }
     ensure!(expected == Totals::read(tx)?, "fleet accounting mismatch");
+    audio.finish(tx)?;
     finish(tx, state, capture).map(Some)
 }

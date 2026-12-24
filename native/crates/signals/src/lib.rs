@@ -49,6 +49,12 @@ pub use images::{ImageBatch, ImageReplay, VerifiedPrefix, verified_prefix};
 /// Capture the four historical slots as one publication. The caller owns
 /// writer admission. Speed-only work never advances the monetary revision.
 pub fn recover(db: &mut Connection, home: &Path) -> Result<Value> {
+    Ok(recover_with_backlog(db, home)?.0)
+}
+
+/// Permit continuation only after a parser actually advanced. Missing files,
+/// invalid checkpoints and partial coverage alone never drive more I/O.
+pub fn recover_with_backlog(db: &mut Connection, home: &Path) -> Result<(Value, bool)> {
     let home = std::path::absolute(home)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure!(
@@ -62,6 +68,7 @@ pub fn recover(db: &mut Connection, home: &Path) -> Result<Value> {
         stats.changed = true;
     }
     let mut images = backfill::Queue::load(&tx, &home)?;
+    let before = images.progress();
     let mut image_changed = false;
     for slot in 0..4 {
         let image_slot = slot == 0 || slot > 1 && images.ready();
@@ -72,12 +79,36 @@ pub fn recover(db: &mut Connection, home: &Path) -> Result<Value> {
         }
     }
     // Inventory-only updates refresh coverage but are not a new usage event.
+    let more = images.ready() && images.progress() > before;
     images.save(&tx)?;
     if image_changed {
         usage_ledger::advance(&tx)?;
     }
     tx.commit()?;
-    Ok(serde_json::to_value(stats)?)
+    Ok((serde_json::to_value(stats)?, more))
+}
+
+/// The serial capture worker may continue an admitted image backlog during
+/// idle time. No language scan, timing recovery or quota request is made.
+pub fn resume_images(db: &mut Connection, home: &Path) -> Result<bool> {
+    let home = std::path::absolute(home)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut images = backfill::Queue::load(&tx, &home)?;
+    let before = images.progress();
+    let mut changed = false;
+    for _ in 0..3 {
+        if !images.ready() {
+            break;
+        }
+        changed |= images.slice(&tx, &home)?;
+    }
+    let more = images.ready() && images.progress() > before;
+    images.save(&tx)?;
+    if changed {
+        usage_ledger::advance(&tx)?;
+    }
+    tx.commit()?;
+    Ok(more)
 }
 
 pub fn speed_status(db: &Connection) -> Result<Value> {

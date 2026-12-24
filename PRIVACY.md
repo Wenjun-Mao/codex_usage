@@ -7,7 +7,7 @@ model/API calls.
 
 - Active and archived Codex task JSONLs under the selected `CODEX_HOME`.
 - Referenced `.jsonl.zst` pages in those same directories when recovering a
-  known history gap. The collector decodes them locally in memory, without
+  known history gap or verifying image receipts. The collector decodes them locally in memory, without
   creating uncompressed task files.
 - Codex task/project metadata needed for project identity and transition evidence.
 - Generated image filenames can nominate owners for recovery. The collector
@@ -31,6 +31,11 @@ files or diagnostic logs without reviewing them.
 - Image accounting retains a digest of the task and completion identifiers,
   a reference count when available, and non-content operation metadata.
   It does not retain prompts, reference paths, image data or estimated tokens.
+- Sound accounting stores digests for matching the owner, call and receipt,
+  the source generation and project, operation, outcome, time, requested
+  duration, elapsed time, reported WAV size and estimate eligibility.
+  It does not fetch audio or keep prompts, scripts, voice IDs, continuation
+  data, signed links, waveforms, raw Sound IDs or calculated charges.
 - Capture failure categories and the previous failed capture's local run
   number in the ledger. These diagnostics do not include source names,
   task text or raw exceptions.

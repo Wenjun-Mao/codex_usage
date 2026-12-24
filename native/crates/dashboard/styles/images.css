@@ -1,4 +1,5 @@
-    .image-activity { display: grid; gap: 12px; }
+    .image-activity, .audio-activity { display: grid; gap: 12px; }
+    .audio-activity > p { margin: 0; }
     .image-activity-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
     .image-activity-heading h2, .image-activity-heading p { margin: 0; }.image-activity-heading p { max-width: 760px; margin-top: 4px; }
     .image-activity-source { display: inline-block; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 650; line-height: 1.2; padding: 3px 7px; white-space: nowrap; }

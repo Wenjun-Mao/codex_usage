@@ -62,10 +62,27 @@ fn released_collector_is_fenced_but_snapshot_dashboard_still_renders() -> Result
                     "insert into ledger_models(model_key) values ('native-only')",
                     [],
                 )?;
+                usage_ledger::audio::install(&tx)?;
+                ensure!(
+                    tx.execute(
+                        "insert into ledger_audio_events
+                         select generation_id,printf('%064x',1),printf('%064x',2),
+                                printf('%064x',3),timestamp_us,project_id,'generate',
+                                'succeeded',100,0,80,1
+                         from ledger_usage_events join ledger_contexts using(context_id)",
+                        [],
+                    )? == 1,
+                    "missing synthetic audio row"
+                );
+                tx.execute(
+                    "insert into ledger_meta values ('audio_coverage_v1','{\"status\":\"complete\"}')",
+                    [],
+                )?;
                 advance(&tx)?;
                 tx.commit()?;
             }
             assert!(revision(&db)? > 0);
+            assert!(usage_ledger::audio::available(&db)?);
         }
         run(step)?;
     }

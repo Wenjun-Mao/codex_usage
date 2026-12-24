@@ -129,8 +129,9 @@ impl Catalog {
                 "incompatible live quota index"
             );
         }
-        super::rollout::adopted(db, self)?;
+        let managed = super::rollout::adopted(db, self)?;
         self.validate_triggers()?;
+        super::audio::validate(db, managed)?;
         validate_roles(db)
     }
 

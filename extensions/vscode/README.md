@@ -50,6 +50,8 @@ Linux are not supported in 2.13.1.
 - Review global, model, and expandable project Image Generation activity without
   mixing it into language token or cost totals; incomplete history reports
   complete, pending, unavailable, and artifact counts.
+- Review Sound clips, requested seconds, tool time and estimated output
+  by project. Audio is separate from language and image accounting.
 - Inspect current Task Storage and explicitly analyze one selected task tree.
 - See last capture, pending work, stale-source warnings, and ledger revision in
   the status bar.
@@ -169,6 +171,19 @@ quality, reference reuse and charges can differ. Partial usage, conflicting
 evidence and unsupported explicit models stay unpriced. Estimates never enter
 language totals, Project Economics or allowance forecasts. Image prompts,
 paths and contents are not retained.
+
+Audio Generation counts confirmed Sound outputs, not downloads or repeated
+lookups. For a confirmed clip with a known request duration, the Realtime
+comparison uses 20 output tokens, $0.00128 and 0.032 Standard credit-equivalents
+per requested second. Extensions use only the new portion. These estimates
+are not Sound pricing, plan deductions or part of language totals. Unknown
+durations and ambiguous or metered results get no estimate.
+
+After upgrading, **Capture Usage** can recover older Sound receipts and
+retry ImageGen gaps, including eligible compressed pages. With a schedule,
+the running collector can continue an active image scan in short idle passes.
+In Manual Only, further image recovery waits for another capture.
+Saved files alone are not usage receipts.
 
 Historical image and speed recovery participate in startup, scheduled, and manual
 captures, sharing no more than four 16 MiB rollout slices (64 MiB total). Recent

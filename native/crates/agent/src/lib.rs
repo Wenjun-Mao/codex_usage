@@ -59,6 +59,12 @@ pub trait Backend: Send + Sync + 'static {
     /// Reads can run concurrently with each other and the single capture.
     fn handle(&self, req: Request) -> Result<Value>;
 
+    /// Continue a proven image backlog between automatic captures. The same
+    /// worker serializes this with capture, never with an external HTTP route.
+    fn resume_images(&self, _home: &Path) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Signal cancellation and drain owned background work. May run while
     /// in-flight calls finish; the collector retains its lock until they exit.
     fn stop(&self) {}

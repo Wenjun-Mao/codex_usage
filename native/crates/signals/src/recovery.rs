@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{io, path::Path};
 
-fn context(db: &Connection, home: &Path, s: &Source) -> Result<Context> {
+pub(crate) fn context(db: &Connection, home: &Path, s: &Source) -> Result<Context> {
     let first = db
         .prepare_cached(
             "SELECT timestamp,input_tokens,cached_input_tokens,cache_write_input_tokens,

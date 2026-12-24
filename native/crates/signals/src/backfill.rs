@@ -1,29 +1,33 @@
+//! Artifact-first scheduling, shared with the historical timing budget.
+mod archive;
+mod owners;
+mod plain;
+
 use crate::{
-    images::{artifacts, coverage, store},
+    images::{Changes, artifacts, coverage, store},
     inventory::{self, meta, put},
-    recovery,
-    source::{Cursor, SLICE, SourceGrew, Stats},
+    source::{Source, SourceGrew},
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
+use owners::{Candidate, Page, Task};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
-    fs,
-    path::{Path, PathBuf},
-    time::SystemTime,
+    path::Path,
 };
-use walkdir::WalkDir;
 
 const KEY: &str = "image_backfill_state_v1";
+const MISMATCH: &str = "AppendCheckpointMismatch";
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct State {
     version: u8,
     item_receipts: bool,
+    archive_receipts: bool,
     status: String,
     artifacts_total: usize,
     tasks_total: usize,
@@ -32,6 +36,9 @@ struct State {
     checkpoints: BTreeMap<String, Value>,
     last_served: BTreeMap<String, u64>,
     next_service_order: u64,
+    // Only needed while a task has outstanding or unavailable pages.
+    // Empty reason means this page was successfully checked.
+    visited: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 pub fn image_status(db: &Connection) -> Result<Value> {
@@ -52,79 +59,6 @@ pub fn image_status(db: &Connection) -> Result<Value> {
         "tasks_total":state.tasks_total,"tasks_completed":state.completed.len(),"tasks_unavailable":state.unavailable.len(),
         "pending_tasks":state.tasks_total.saturating_sub(state.completed.len()+state.unavailable.len())}),
     )
-}
-
-#[derive(Default)]
-struct Task {
-    names: Vec<String>,
-    latest: Option<SystemTime>,
-    owners: Vec<PathBuf>,
-}
-
-fn discover(home: &Path) -> Result<BTreeMap<String, Task>> {
-    let root = home.join("generated_images");
-    let mut found = BTreeMap::new();
-    if !root.try_exists()? || !root.symlink_metadata()?.is_dir() {
-        return Ok(found);
-    }
-    for dir in fs::read_dir(&root)? {
-        let dir = dir?;
-        let id = dir.file_name().to_string_lossy().into_owned();
-        if !artifacts::TASK.is_match(&id) || !dir.file_type()?.is_dir() {
-            continue;
-        }
-        let mut task = Task::default();
-        for file in fs::read_dir(dir.path())? {
-            let file = file?;
-            let name = file.file_name().to_string_lossy().into_owned();
-            if !artifacts::basename(&name) || !file.file_type()?.is_file() {
-                continue;
-            }
-            task.names.push(name);
-            task.latest = task
-                .latest
-                .max(file.metadata().and_then(|m| m.modified()).ok());
-        }
-        if !task.names.is_empty() {
-            task.names.sort();
-            found.insert(id, task);
-        }
-    }
-    Ok(found)
-}
-
-fn owners(home: &Path, tasks: &mut BTreeMap<String, Task>) -> Result<()> {
-    for root in ["sessions", "archived_sessions"] {
-        let root = home.join(root);
-        if !root.try_exists()? || !root.symlink_metadata()?.is_dir() {
-            continue;
-        }
-        for file in WalkDir::new(&root).follow_links(false) {
-            let file = file?;
-            if !file.file_type().is_file() {
-                continue;
-            }
-            let Some(name) = file
-                .file_name()
-                .to_str()
-                .and_then(|s| s.strip_suffix(".jsonl"))
-            else {
-                continue;
-            };
-            for chunk in name.as_bytes().windows(36) {
-                if chunk[8] != b'-' || chunk[13] != b'-' {
-                    continue;
-                }
-                if let Ok(id) = std::str::from_utf8(chunk)
-                    && let Some(task) = tasks.get_mut(id)
-                    && task.owners.last().is_none_or(|p| p != file.path())
-                {
-                    task.owners.push(file.path().into())
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 fn retry_incomplete(
@@ -152,6 +86,12 @@ fn retry_incomplete(
     Ok(())
 }
 
+enum Step {
+    Complete(Changes),
+    Slice(Changes, Value),
+    Wait,
+}
+
 pub struct Queue {
     state: State,
     original: String,
@@ -168,25 +108,45 @@ impl Queue {
             .filter(|s| s.version == 1)
             .unwrap_or_default();
         let original = serde_json::to_string(&state)?;
-        let mut tasks = discover(home)?;
-        if !state.item_receipts {
-            // Pre-3.1.2 completion meant "all wrappers visited". A file
-            // count can nominate a source for a single bounded recheck, but
-            // never creates a receipt or proves that a tool succeeded.
-            if state.version == 1 {
-                retry_incomplete(db, &mut state, &tasks)?;
-            }
-            state.item_receipts = true;
+        let mut tasks = owners::discover(home)?;
+        if state.version == 1 && (!state.item_receipts || !state.archive_receipts) {
+            // One upgrade pass, not a standing requirement for PNG counts
+            // to equal output counts. Old cursors have no owner binding.
+            retry_incomplete(db, &mut state, &tasks)?;
+            state.checkpoints.clear();
+            state.visited.clear();
         }
         state.version = 1;
+        state.item_receipts = true;
+        state.archive_receipts = true;
         state.artifacts_total = tasks.values().map(|t| t.names.len()).sum();
         state.tasks_total = tasks.len();
         state.completed.retain(|id| tasks.contains_key(id));
-        state.unavailable.retain(|id, _| tasks.contains_key(id));
-        state.checkpoints.retain(|id, _| tasks.contains_key(id));
+        state
+            .visited
+            .retain(|id, _| tasks.contains_key(id) && !state.completed.contains(id));
+        state
+            .checkpoints
+            .retain(|id, _| tasks.contains_key(id) && !state.completed.contains(id));
+        state.unavailable.clear();
+        owners::attach(db, home, &mut tasks, &state.completed)?;
+        for (id, visited) in &mut state.visited {
+            let pages = &tasks[id].pages;
+            visited.retain(|stamp, reason| pages.iter().any(|p| p.key(reason) == stamp));
+        }
+        let mut queue = Self {
+            state,
+            original,
+            tasks,
+            deferred: BTreeSet::new(),
+        };
+        for id in queue.state.visited.keys().cloned().collect::<Vec<_>>() {
+            queue.settle(&id);
+        }
+        let state = &mut queue.state;
         state.last_served.retain(|id, n| {
             *n > 0
-                && tasks.contains_key(id)
+                && queue.tasks.contains_key(id)
                 && !state.completed.contains(id)
                 && !state.unavailable.contains_key(id)
         });
@@ -198,37 +158,62 @@ impl Queue {
                 .copied()
                 .unwrap_or_default(),
         );
-        if tasks.len() > state.completed.len() + state.unavailable.len() {
-            owners(home, &mut tasks)?
-        }
-        Ok(Self {
-            state,
-            original,
-            tasks,
-            deferred: BTreeSet::new(),
-        })
+        Ok(queue)
     }
 
     pub fn ready(&self) -> bool {
         self.state.completed.len() + self.state.unavailable.len() + self.deferred.len()
             < self.tasks.len()
     }
+
+    pub fn progress(&self) -> u64 {
+        self.state.next_service_order
+    }
+
     fn pending(&self) -> bool {
         self.state.completed.len() + self.state.unavailable.len() < self.tasks.len()
     }
 
-    fn rejected(&mut self, id: String, error: anyhow::Error) -> bool {
+    fn settle(&mut self, id: &str) {
+        let visited = &self.state.visited[id];
+        if visited.len() != self.tasks[id].pages.len() {
+            return;
+        }
+        self.state.last_served.remove(id);
+        self.state.checkpoints.remove(id);
+        if let Some(reason) = visited.values().find(|s| !s.is_empty()) {
+            self.state.unavailable.insert(id.into(), reason.clone());
+        } else {
+            self.state.completed.insert(id.into());
+            self.state.visited.remove(id);
+        }
+    }
+
+    fn finish(&mut self, id: &str, stamp: String, reason: &str) {
+        self.state.checkpoints.remove(id);
+        self.state
+            .visited
+            .entry(id.into())
+            .or_default()
+            .insert(stamp, reason.into());
+        self.settle(id);
+    }
+
+    fn rejected(&mut self, id: String, stamp: String, error: anyhow::Error) {
         // A concurrent append invalidates this slice, not the last verified
-        // checkpoint. Reopen and revalidate it on the next capture only.
+        // checkpoint. Revalidate it on the next capture only.
         if error.is::<SourceGrew>() {
             self.deferred.insert(id);
-            return false;
+        } else {
+            self.finish(&id, stamp, MISMATCH);
         }
-        self.state.checkpoints.remove(&id);
+    }
+
+    fn served(&mut self, id: &str) {
+        self.state.next_service_order = self.state.next_service_order.saturating_add(1);
         self.state
-            .unavailable
-            .insert(id, "AppendCheckpointMismatch".into());
-        true
+            .last_served
+            .insert(id.into(), self.state.next_service_order);
     }
 
     fn select(&self) -> Option<String> {
@@ -237,6 +222,16 @@ impl Queue {
                 && !self.state.unavailable.contains_key(*id)
                 && !self.deferred.contains(*id)
         });
+        // Only one decoder is retained. Complete its frame before admitting
+        // another archive. Timing still owns its reserved capture slot.
+        if let Some((id, _)) = pending.clone().find(|(id, _)| {
+            self.state
+                .checkpoints
+                .get(*id)
+                .is_some_and(|v| v["archive"].is_string())
+        }) {
+            return Some(id.clone());
+        }
         if let Some((id, _)) = pending
             .clone()
             .filter(|(id, _)| !self.state.last_served.contains_key(*id))
@@ -249,96 +244,93 @@ impl Queue {
             .map(|(id, _)| id.clone())
     }
 
+    fn next(&self, id: &str) -> Option<&Page> {
+        let visited = self.state.visited.get(id);
+        let active = self
+            .state
+            .checkpoints
+            .get(id)
+            .and_then(|v| v["archive"].as_str());
+        self.tasks[id]
+            .pages
+            .iter()
+            .filter(|p| {
+                visited.is_none_or(|v| {
+                    !v.contains_key(&p.identity)
+                        && !v.contains_key(&p.fingerprint)
+                        && !v.contains_key(&p.artifact_stamp)
+                })
+            })
+            .min_by_key(|p| {
+                (
+                    active != Some(&p.fingerprint),
+                    matches!(p.candidate, Candidate::Waiting),
+                )
+            })
+    }
+
     pub fn slice(&mut self, db: &Connection, home: &Path) -> Result<bool> {
-        let mut changed = false;
         for _ in 0..128 {
             let Some(id) = self.select() else { break };
-            let task = &self.tasks[&id];
-            let reason = if !task
+            let page = self.next(&id).context("missing image backfill page")?;
+            let stamp = page.fingerprint.clone();
+            if !self.tasks[&id]
                 .names
                 .iter()
                 .any(|name| artifacts::inspect(home, &id, name).is_some())
             {
-                "invalid_artifact"
-            } else if task.owners.is_empty() {
-                "missing"
-            } else if task.owners.len() != 1 {
-                "ambiguous"
-            } else {
-                ""
-            };
-            if !reason.is_empty() {
-                changed = true;
-                self.state.unavailable.insert(id, reason.into());
+                self.finish(&id, page.artifact_stamp.clone(), "invalid_artifact");
                 continue;
             }
-            let mut stmt = db.prepare_cached(
-                "SELECT g.generation_id FROM ledger_generations g
-                JOIN ledger_sources s USING(source_id) WHERE g.status='trusted' AND s.path=?",
-            )?;
-            let ids = stmt
-                .query_map([task.owners[0].to_string_lossy()], |r| r.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            if ids.is_empty() {
-                // The language budget may not have reached this owner yet.
-                // Keep it pending and let another candidate use this slot.
-                self.deferred.insert(id);
-                continue;
-            }
-            if ids.len() != 1 {
-                changed = true;
-                self.state.unavailable.insert(id, "ambiguous".into());
-                continue;
-            }
-            let Some(source) = inventory::source(db, ids[0])? else {
-                break;
-            };
-            let mut stats = Stats::default();
-            let cp = self
-                .state
-                .checkpoints
-                .get(&id)
-                .cloned()
-                .map(serde_json::from_value::<Cursor>)
-                .transpose();
-            let parsed = match cp {
-                Ok(cp) => recovery::read(db, home, &source, cp.as_ref(), &mut stats, SLICE)?,
-                Err(e) => Err(e.into()),
-            };
-            let parsed = match parsed.and_then(|parsed| {
-                anyhow::ensure!(parsed.cursor.session_id == id, "image owner changed");
-                source.recheck(home, &parsed, &mut stats)?;
-                Ok(parsed)
-            }) {
-                Ok(parsed) => parsed,
-                Err(e) => {
-                    changed |= self.rejected(id, e);
-                    break;
+            let (generation, path) = match &page.candidate {
+                Candidate::Blocked(reason) => {
+                    self.finish(&id, stamp, reason);
+                    continue;
                 }
-            };
-            changed = true;
-            store::recover(db, &source.key, source.generation, &parsed.output.images)?;
-            self.state.next_service_order = self.state.next_service_order.saturating_add(1);
-            if parsed.cursor.byte_offset >= source.size
-                && source.path.metadata().is_ok_and(|m| m.len() == source.size)
-            {
-                self.state.last_served.remove(&id);
-                self.state.checkpoints.remove(&id);
-                self.state.completed.insert(id);
-            } else {
-                if parsed.cursor.byte_offset == source.size {
-                    self.deferred.insert(id.clone());
+                Candidate::Waiting => {
+                    // A new plaintext owner may still be queued by ingest.
+                    self.state.checkpoints.remove(&id);
+                    self.served(&id);
+                    self.deferred.insert(id);
+                    continue;
                 }
-                self.state
-                    .last_served
-                    .insert(id.clone(), self.state.next_service_order);
-                self.state
-                    .checkpoints
-                    .insert(id, serde_json::to_value(parsed.cursor)?);
+                Candidate::Ready { generation, path } => (*generation, path),
+            };
+            let source = inventory::source(db, generation)?.context("image authority lost")?;
+            let checkpoint = self.state.checkpoints.get(&id);
+            let compressed = path.extension().is_some_and(|ext| ext == "zst");
+            let step = if compressed {
+                archive::read(db, home, &source, path, &id, &stamp, checkpoint)
+            } else {
+                plain::read(db, home, &source, path, &id, &page.identity, checkpoint)
+            };
+            // Bad files are terminal for this fingerprint only. Never turn
+            // a database failure into a successful partial publication.
+            match step {
+                Err(e) if e.is::<rusqlite::Error>() => return Err(e),
+                Err(e) => self.rejected(id, stamp, e),
+                Ok(Step::Wait) => {
+                    self.deferred.insert(id);
+                }
+                Ok(Step::Slice(changes, cursor)) => {
+                    self.served(&id);
+                    self.state.checkpoints.insert(id, cursor);
+                    return publish(db, &source, changes);
+                }
+                Ok(Step::Complete(changes)) => {
+                    let identity = page.identity.clone();
+                    self.served(&id);
+                    self.finish(&id, identity, "");
+                    let changed = publish(db, &source, changes)?;
+                    if compressed {
+                        coverage::mark(db, &source)?;
+                    }
+                    return Ok(changed);
+                }
             }
             break;
         }
-        Ok(changed)
+        Ok(false)
     }
 
     pub fn save(mut self, db: &Connection) -> Result<()> {
@@ -359,6 +351,10 @@ impl Queue {
     }
 }
 
+fn publish(db: &Connection, source: &Source, changes: Changes) -> Result<bool> {
+    store::recover(db, &source.key, source.generation, &changes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,7 +364,18 @@ mod tests {
         let mut queue = Queue {
             state: State::default(),
             original: String::new(),
-            tasks: BTreeMap::from([("owner".into(), Task::default())]),
+            tasks: BTreeMap::from([(
+                "owner".into(),
+                Task {
+                    pages: vec![Page {
+                        candidate: Candidate::Waiting,
+                        fingerprint: "proof".into(),
+                        identity: "identity".into(),
+                        artifact_stamp: "artifact".into(),
+                    }],
+                    ..Task::default()
+                },
+            )]),
             deferred: BTreeSet::new(),
         };
         let cursor = json!({"byte_offset":12345});
@@ -376,12 +383,16 @@ mod tests {
             .state
             .checkpoints
             .insert("owner".into(), cursor.clone());
-        assert!(!queue.rejected("owner".into(), SourceGrew.into()));
+        queue.rejected("owner".into(), "proof".into(), SourceGrew.into());
         assert!(!queue.ready() && queue.pending());
         assert_eq!(queue.state.checkpoints["owner"], cursor);
         queue.deferred.clear();
         assert_eq!(queue.select().as_deref(), Some("owner"));
-        assert!(queue.rejected("owner".into(), anyhow::anyhow!("bad guards")));
+        queue.rejected(
+            "owner".into(),
+            "proof".into(),
+            anyhow::anyhow!("bad guards"),
+        );
         assert!(!queue.pending() && queue.state.checkpoints.is_empty());
         assert_eq!(queue.state.unavailable["owner"], "AppendCheckpointMismatch");
     }

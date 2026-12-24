@@ -45,12 +45,19 @@ pub struct Chunk {
     pub records: Vec<Record>,
     pub candidates: Vec<Candidate>,
     pub images: usage_signals::ImageBatch,
+    #[serde(default)]
+    pub audio: crate::audio::Batch,
     pub quota: Vec<(String, String)>,
 }
 
 #[derive(Deserialize)]
 struct ImageChunk {
     images: usage_signals::ImageBatch,
+}
+
+#[derive(Deserialize)]
+struct SoundChunk {
+    audio: crate::audio::Batch,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -78,6 +85,12 @@ fn name(origin: &str) -> String {
 }
 
 impl Install {
+    pub fn sounds<'a>(
+        &'a self,
+        db: &'a Connection,
+    ) -> impl Iterator<Item = Result<crate::audio::Batch>> + 'a {
+        self.read::<SoundChunk>(db).map(|chunk| Ok(chunk?.audio))
+    }
     pub fn chunks<'a>(&'a self, db: &'a Connection) -> impl Iterator<Item = Result<Chunk>> + 'a {
         self.read(db)
     }
@@ -170,6 +183,7 @@ fn save(db: &Connection, install: Install, parsed: Parsed) -> Result<()> {
     let has_images = install.has_images || !parsed.images.is_empty();
     let raw = serde_json::to_string(&Chunk {
         images: parsed.images,
+        audio: parsed.audio,
         records: parsed.records,
         candidates: parsed.candidates,
         quota,
@@ -229,9 +243,9 @@ pub(crate) fn prepare(
         // that recorded final deltas without the invocation/result proof.
         (
             if replay.is_some() {
-                "archive-v2"
+                "archive-v3-sound"
             } else {
-                "image-batch-v4"
+                "image-batch-v5-sound"
             },
             images.fingerprint(),
         ),

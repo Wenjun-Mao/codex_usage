@@ -2,11 +2,33 @@
 //! SQLite affinity or JSON floats, for foreign keys and counters.
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+
+// Serde also accepts positional struct arrays. Only event tuples are
+// positional; a sixth array slot must not become a second audio wire format.
+pub(crate) fn object<'de, D, T>(input: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a fleet object")
+        }
+
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    input.deserialize_map(Object(std::marker::PhantomData))
+}
 
 // serde's ordinary map decoder silently keeps the last duplicate. Never
 // let that choose between two usage counts or backfill receipts.
@@ -115,8 +137,16 @@ pub(crate) struct Export {
     pub version: u32,
     pub revision: i64,
     pub capture: Option<(String, String)>,
+    #[serde(deserialize_with = "object")]
     pub image: ImageState,
+    #[serde(deserialize_with = "object")]
     pub tables: Tables,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::audio::present"
+    )]
+    pub audio: Option<crate::audio::Audio>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -221,6 +251,7 @@ rows! {
     Context(0:I,1:I,2:S,3:S,4:S,5:bool),
     Usage(0:I,1:I,2:S,3:I,4:S,5:S,6:I,7:I,8:S,9:S,10:I,11:I,12:I,13:I,14:I,15:I),
     Image(0:I,1:S,2:S,3:I,4:S,5:S,6:S,7:S,8:I,9:S,10:S,11:I,12:Option<I>,13:Option<I>,14:S,15:S,16:S,17:S,18:S,19:S,20:S),
+    AudioEvent(0:I,1:S,2:S,3:S,4:I,5:I,6:S,7:S,8:Option<I>,9:Option<I>,10:Option<I>,11:I),
     Speed(0:I,1:I,2:S,3:I,4:S,5:S,6:S),
     SpeedIdentity(0:S,1:I,2:I,3:I),
     Recovery(0:I,1:I,2:S,3:S,4:I),

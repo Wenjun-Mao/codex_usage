@@ -1,5 +1,6 @@
 //! Incremental, source-guarded language accounting for schema-7 ledgers.
 mod archive;
+mod audio;
 mod checkpoint;
 mod counters;
 mod events;
@@ -329,6 +330,7 @@ pub fn capture_scoped(
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    changed |= audio::recover(&tx, &old, &groups, &mut history, remaining)?;
     stats.source_bytes_read = history.bytes;
     stats.baseline_pending |= invalidated
         .iter()

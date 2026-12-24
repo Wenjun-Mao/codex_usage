@@ -70,6 +70,13 @@ impl Collector {
 }
 
 impl Backend for Collector {
+    fn resume_images(&self, home: &Path) -> Result<bool> {
+        let Ok(mut writer) = self.writer.try_lock() else {
+            return Ok(false);
+        };
+        writer.resume_images(home, &self.profile)
+    }
+
     fn managed_rollout(&self) -> bool {
         self.profile.managed()
     }

@@ -33,6 +33,7 @@ pub fn normalize(store: &Store, key: &str, p: &Saved) -> Result<()> {
     Dimensions::default().materialize(
         db,
         Job {
+            audio: Default::default(),
             key: key.into(),
             generation,
             start: 0,

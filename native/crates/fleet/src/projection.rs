@@ -173,6 +173,7 @@ pub(crate) fn export(db: &Connection) -> Result<Export> {
             .optional()?,
         image: ImageState::read(db)?,
         tables,
+        audio: crate::audio::Audio::read(db)?,
     };
     data.validate(true)?;
     Ok(data)

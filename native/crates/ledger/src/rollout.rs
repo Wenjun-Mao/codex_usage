@@ -34,6 +34,17 @@ pub(crate) fn check_unmanaged(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A pending handoff may be resumed by startup, but cannot publish evidence.
+pub(crate) fn active(db: &Connection, catalog: &Catalog) -> Result<bool> {
+    if !adopted(db, catalog)? {
+        return Ok(false);
+    }
+    let (key, raw) = receipt::stored(db)?.context("missing native adoption")?;
+    ensure!(key == ACTIVE, "native adoption is pending");
+    Binding::parse(&raw)?;
+    Ok(true)
+}
+
 fn reserve(db: &Connection, path: &Path) -> Result<()> {
     // page_count includes committed WAL frames. Leave space for the live
     // file's checkpoint growth, the fence and ordinary SQLite journals too.
@@ -147,6 +158,7 @@ pub(super) fn startup(
         contract::install(&tx, &binding.encoded()?)?;
         (binding, true)
     };
+    crate::audio::attach(&tx)?;
     tracking::prepare(&tx, &Catalog::read(&tx)?)?;
     binding.check(&tx, path, pending, false)?;
     verify()?;
@@ -186,11 +198,13 @@ pub(crate) fn admit_writer(
     if let Some(binding) = binding {
         binding.check(db, path, false, false)?;
         binding.authorize(db)?;
+        crate::audio::attach(db)?;
     } else if let Some((key, raw)) = receipt::stored(db)? {
         ensure!(
             key == ACTIVE && Binding::parse(&raw)?.detached(db)?,
             "adopted ledger requires its managed collector"
         );
+        crate::audio::attach(db)?;
     }
     Ok(())
 }

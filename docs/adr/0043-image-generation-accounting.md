@@ -175,6 +175,21 @@ selection may use the ordinary no-activity message only when historical image
 coverage is complete; otherwise it must disclose that earlier activity may be
 missing. These rules change neither the ledger schema nor language accounting.
 
+### Compressed history in 3.1.3
+
+The collector can verify a retained page under either session root in plain
+or Zstandard form. An exact trusted generation, source guards, owner and
+terminal receipt are required. Conflicting replicas and malformed or oversized
+archives do not publish partial frames. No extracted history is written.
+A lost in-memory decoder can restart once for the same checkpoint. A changed
+fingerprint permits revalidation without turning missing files into zeroes.
+
+With automatic capture enabled, a successful capture that made progress and
+still has eligible image work can continue on the same worker. Each idle pass
+waits three seconds and takes up to three 16 MiB image slots, without a new
+capture, quota probe or language replay. An incoming capture takes priority
+between passes. Manual Only and capture-once do not schedule idle passes.
+
 ## Rejected Alternatives
 
 - Treating image calls as language responses would distort language totals and

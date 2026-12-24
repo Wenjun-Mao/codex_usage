@@ -158,6 +158,7 @@ impl Store<'_> {
             None
         };
         let mut images = usage_signals::ImageBatch::default();
+        let mut staged_audio = false;
         let parsed = work.parsed;
         let state = &parsed.state;
         let root = state.root();
@@ -201,12 +202,15 @@ impl Store<'_> {
                     staged_last = Some(r);
                 }
                 images.extend(chunk.images);
+                staged_audio |= !chunk.audio.is_empty();
                 for (id, json) in chunk.quota {
                     db.prepare_cached("insert or ignore into quota_cache values(?,?,?)")?
                         .execute((key, id, json))?;
                 }
             }
-            stage.finish(db)?;
+            if !staged_audio {
+                stage.finish(db)?;
+            }
         }
         let count = start + parsed.records.len() as i64;
         let next = first_candidate + parsed.candidates.len() as i64;
@@ -349,6 +353,9 @@ impl Store<'_> {
         };
         images.extend(parsed.images);
         images.publish(db, key, generation, prefix)?;
+        let rotated = old
+            .and_then(|p| p.generation)
+            .filter(|_| work.append && work.replace);
         let proof = Receipt {
             generation: Some(generation),
             more: parsed.more,
@@ -359,6 +366,11 @@ impl Store<'_> {
         db.prepare_cached("insert or replace into schema_meta(key,value) values(?,?)")?
             .execute((format!("{RECEIPT}{key}"), serde_json::to_string(&proof)?))?;
         Ok(Job {
+            audio: crate::audio::Publication {
+                current: parsed.audio,
+                prefix: rotated,
+                staged: work.stage.filter(|_| staged_audio),
+            },
             key: key.to_string(),
             generation,
             start: if work.replace { 0 } else { start },

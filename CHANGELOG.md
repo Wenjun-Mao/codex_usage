@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 3.1.3 - 2026-12-24
+
+- Track verified Sound generations and extensions separately from language
+  and images. Show requested seconds, tool time and estimated Realtime
+  output tokens, API-equivalent cost and Standard credits. Repeated lookups
+  do not add clips or charges.
+- Recover ImageGen receipts from verified compressed history. Retry stale
+  image checkpoints in bounded capture passes without counting files as
+  outputs.
+
 ## 3.1.2 - 2026-12-19
 
 - Count completed images in parallel ImageGen calls individually. Ignore

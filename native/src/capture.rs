@@ -21,6 +21,32 @@ use usage_agent::Request;
 pub(crate) struct Writer {
     audit: Audit,
     archive: usage_ingest::ArchiveRecovery,
+    images: Option<String>,
+}
+
+impl Writer {
+    pub fn resume_images(&mut self, home: &Path, profile: &Profile) -> Result<bool> {
+        let Some(identity) = self.images.take() else {
+            return Ok(false);
+        };
+        profile.check_home(home)?;
+        let path = home.join(".codex-usage/usage-ledger.sqlite3");
+        let _refresh = usage_ledger::try_lock_refresh(&path)?;
+        profile.check_home(home)?;
+        ensure!(
+            usage_ledger::file_identity(&usage_ledger::open_reader(&path)?)? == identity,
+            "capture ledger replaced"
+        );
+        let mut db = usage_ledger::open_writer(&path)?;
+        ensure!(
+            usage_ledger::file_identity(&db)? == identity,
+            "capture ledger replaced"
+        );
+        if usage_signals::resume_images(&mut db, home)? {
+            self.images = Some(identity);
+        }
+        Ok(self.images.is_some())
+    }
 }
 
 /// The CLI grants one new file. Later manual captures may replace only
@@ -127,9 +153,11 @@ impl<'a> Capture<'a> {
             write_audit(&mut writer.audit, audit, self.run_id, &self.stats)?;
         }
         self.step = "image and speed recovery";
-        self.speed = usage_signals::recover(&mut db, &r.home)?;
+        let (speed, pending_images) = usage_signals::recover_with_backlog(&mut db, &r.home)?;
+        self.speed = speed;
         self.step = "historical quota";
         usage_probe::recover(&mut db, &r.home)?;
+        writer.images = pending_images.then(|| self.identity.clone());
         self.more = self.stats["baseline_pending"].as_bool().unwrap_or(false);
         Ok(())
     }
@@ -188,6 +216,7 @@ impl<'a> Capture<'a> {
 }
 
 pub fn run(path: &Path, r: &Request, guard: &Profile, writer: &mut Writer) -> Result<Value> {
+    writer.images = None;
     let started = Instant::now();
     let _refresh = usage_ledger::try_lock_refresh(path)?;
     let kind = r.body["request_kind"]
@@ -205,7 +234,11 @@ pub fn run(path: &Path, r: &Request, guard: &Profile, writer: &mut Writer) -> Re
     // A failed probe or ingestion can coincide with a home replacement.
     // Leave the original run for interrupted-run recovery in that case.
     guard.check_home(&r.home)?;
-    c.finish(path, result, started)
+    let mut reply = c.finish(path, result, started)?;
+    if writer.images.is_some() {
+        reply["image_backlog"] = json!(true);
+    }
+    Ok(reply)
 }
 
 fn write_audit(output: &mut Audit, path: &Path, run: i64, stats: &Value) -> Result<()> {

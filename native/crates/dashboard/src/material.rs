@@ -54,6 +54,9 @@ impl Material {
         let images = usage_metrics::images(db, &image_filter, &status["image_backfill"])
             .context("prepare image summary")?;
         after += &images.0;
+        let (audio, _) =
+            usage_metrics::audio(db, &image_filter).context("prepare audio summary")?;
+        after += &audio;
         after.push_str(r#"<div class="dashboard-grid">"#);
         after += &temporal::trend(&data, s, partial, compact);
         after += &temporal::heatmap(&data, partial, compact);

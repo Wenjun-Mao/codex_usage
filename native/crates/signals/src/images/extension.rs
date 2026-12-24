@@ -165,7 +165,7 @@ impl Operation {
 
     /// Re-delivery can use a later envelope timestamp. The first terminal
     /// receipt owns the date; ordinary invocation updates remain last-wins.
-    pub(super) fn put(self, id: String, out: &mut Changes) {
+    pub(crate) fn put(self, id: String, out: &mut Changes) {
         if self.is_item() {
             out.entry(id).or_insert(self);
         } else {

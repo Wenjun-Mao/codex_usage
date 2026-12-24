@@ -1,5 +1,6 @@
 //! Offline fleet v1. Readers use a private, initialized profile. Explicit
 //! copy and merge inputs must be quiescent. No home discovery or remote commands.
+mod audio;
 mod saved;
 
 pub fn run(args: Vec<std::ffi::OsString>) -> anyhow::Result<i32> {

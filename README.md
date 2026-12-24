@@ -32,6 +32,10 @@ OpenAI API.
   reported values. [Estimate basis](docs/adr/0043-image-generation-accounting.md#unmetered-outputs-in-312)
   explains the GPT Image 2 proxy, including its limits. Images never enter
   language totals, Project Economics or allowance forecasts.
+- **Audio Generation:** count verified Sound clips once, including new
+  extension audio. Compare requested seconds with tool time. Separate
+  [Realtime estimates](docs/adr/0077-sound-receipts.md) are not Sound bills
+  or observed credit deductions.
 - **Honest accounting:** Project Breakdown separates root tasks from structured
   subagents and stacks each role by model. Side chats remain disclosed under
   their parent root task when Codex stores no durable discriminator.

@@ -207,6 +207,8 @@ pub struct State {
     pub subagent_own_activity_started: bool,
     pub current_model: String,
     pub current_turn_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_turn_closed: bool,
     pub current_effort: String,
     pub current_mode: String,
     pub image_capture: Vec<Value>,

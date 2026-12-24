@@ -3,6 +3,10 @@ mod common;
 mod compressed;
 #[path = "scenarios/contention.rs"]
 mod contention;
+#[path = "scenarios/image_resume.rs"]
+mod image_resume;
+#[path = "scenarios/sound.rs"]
+mod sound;
 use anyhow::Result;
 use common::{ID, Profile};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};

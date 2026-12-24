@@ -29,6 +29,7 @@ pub struct Parsed {
     pub conflict: bool,
     pub more: bool,
     pub images: usage_signals::ImageBatch,
+    pub audio: crate::audio::Batch,
     pub quota: usage_probe::QuotaCache,
     pub state: State,
     pub records: Vec<Record>,
@@ -67,6 +68,7 @@ pub fn parse(
     let mut records = Vec::new();
     let home = s.dir.parent().context("missing sessions parent")?;
     let mut images = usage_signals::ImageBatch::new(&state.image_capture)?;
+    let mut audio = crate::audio::Batch::default();
     let mut quota = usage_probe::QuotaCache::default();
     let mut candidates = Vec::new();
     let mut project = None;
@@ -138,6 +140,7 @@ pub fn parse(
                     None
                 };
                 images.observe(home, &row, reader.bytes(), &state)?;
+                audio.observe(&mut state, &row, reader.bytes(), &s.project_root);
                 quota.observe(&row);
                 let p = &row["payload"];
                 match row["type"].as_str() {
@@ -269,6 +272,7 @@ pub fn parse(
     state.image_capture = images.pending()?;
     Ok(Parsed {
         images,
+        audio,
         conflict,
         more,
         quota,

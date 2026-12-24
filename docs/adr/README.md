@@ -90,3 +90,4 @@ The independent image-generation accounting and bounded historical-recovery cont
 - [0074: Incremental History Preparation](0074-incremental-history-preparation.md)
 - [0075: Compact Allowance Captures And Batch Valuation](0075-compact-allowance-captures-and-batch-valuation.md)
 - [0076: Retire Task Transfer](0076-retire-task-transfer.md)
+- [0077: Sound Receipts and Output Estimates](0077-sound-receipts.md)

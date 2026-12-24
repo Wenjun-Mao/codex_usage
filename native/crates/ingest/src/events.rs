@@ -8,6 +8,7 @@ use rusqlite::{Connection, params};
 use std::{collections::HashMap, fmt::Write};
 
 pub struct Job {
+    pub audio: crate::audio::Publication,
     pub key: String,
     pub title: String,
     pub generation: i64,
@@ -262,6 +263,6 @@ impl Dimensions {
             index += 1;
         }
         ensure!(index == job.count, "incomplete normalized generation");
-        Ok(())
+        job.audio.publish(db, job.generation, &mut self.parents)
     }
 }

@@ -1,5 +1,6 @@
 //! Private, schema-7 Codex Usage ledger. Paths name database files, not homes.
 mod admission;
+pub mod audio;
 mod identity;
 mod images;
 mod maintenance;

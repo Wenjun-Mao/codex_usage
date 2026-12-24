@@ -260,6 +260,17 @@ impl Export {
                 "invalid project"
             );
         }
+        if let Some(audio) = &self.audio {
+            audio.check()?;
+            let projects: HashSet<_> = t.project.iter().map(|p| p.0).collect();
+            ensure!(
+                audio
+                    .events
+                    .iter()
+                    .all(|r| trusted.contains(&r.0) && projects.contains(&r.5)),
+                "invalid audio reference"
+            );
+        }
         for Model(_, name) in &t.model {
             ensure!(safe(name), "invalid model");
         }

@@ -23,7 +23,7 @@ use std::path::Path;
 pub struct Operation {
     pub tool_call_id: String,
     timestamp: String,
-    task_id: String,
+    pub(crate) task_id: String,
     root_task_id: String,
     usage_role: String,
     turn_id: String,

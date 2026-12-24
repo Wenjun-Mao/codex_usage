@@ -1,7 +1,9 @@
 //! Ledger-only metrics. The caller pins the same read snapshot as language usage.
+mod audio;
 mod images;
 mod speed;
 
+pub use audio::{AUDIO_PRICING_REVISION, audio};
 pub use images::{IMAGE_PRICING_REVISION, images};
 pub use speed::{SpeedReport, SpeedSnapshot, speed, speed_report, speed_report_at};
 pub use usage_signals::speed_status;

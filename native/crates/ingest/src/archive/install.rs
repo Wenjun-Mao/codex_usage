@@ -126,6 +126,7 @@ pub(super) fn publish(
         checkpoint::verify(db, &target, saved, true)?;
     }
     replay.timing.publish(db, &target, generation)?;
+    crate::audio::mark_replay(db, old.generation, generation)?;
     usage_ledger::advance(db)?;
     for s in &pending.chain.pins {
         s.stable()?;

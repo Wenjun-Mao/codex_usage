@@ -130,6 +130,7 @@ impl Agent {
         let mut s = self.state();
         s.settings = settings;
         s.reset(Instant::now(), true);
+        self.work.notify_one();
     }
 
     pub fn completions(&self) -> u64 {
@@ -197,7 +198,14 @@ impl Agent {
     }
 
     pub fn worker(&self, once: bool) {
+        let mut backlog = false;
         loop {
+            if backlog && !once {
+                backlog = self.idle_image_pass();
+                if backlog {
+                    continue;
+                }
+            }
             let flight = {
                 let mut s = self
                     .work
@@ -215,6 +223,11 @@ impl Agent {
                 self.capture(flight.kind)
             }))
             .unwrap_or_else(|_| Reply::internal());
+            let pending = reply
+                .1
+                .as_object_mut()
+                .and_then(|m| m.remove("image_backlog"));
+            backlog = reply.0 == 200 && pending == Some(Value::Bool(true));
             // Ingestion commits staged replacements before later recovery
             // steps, including when a later step returns a failed capture.
             if reply.1["stats"]["rebuilt_files"].as_u64().unwrap_or(0) > 0 {
@@ -244,6 +257,33 @@ impl Agent {
                 return;
             }
         }
+    }
+
+    // Keep the single capture worker available between bounded image passes.
+    // An incoming manual request gets its own capture, never a maintenance reply.
+    fn idle_image_pass(&self) -> bool {
+        let (state, timeout) = self
+            .work
+            .wait_timeout_while(self.state(), Duration::from_secs(3), |s| {
+                s.active.is_none()
+                    && s.settings.capture_interval_minutes.is_some()
+                    && !self.stopped()
+            })
+            .unwrap();
+        if !timeout.timed_out()
+            || state.active.is_some()
+            || self.stopped()
+            || state.settings.capture_interval_minutes.is_none()
+        {
+            return false;
+        }
+        drop(state);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.backend.resume_images(&self.home)
+        }));
+        let mut state = self.state();
+        state.completed = state.completed.wrapping_add(1);
+        matches!(result, Ok(Ok(true)))
     }
 
     fn capture(&self, kind: &str) -> Reply {

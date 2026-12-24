@@ -116,6 +116,7 @@ impl FleetDraft {
                 "not a detached copy of a completed adoption"
             );
             contract::authorize(&tx, || true)?;
+            crate::audio::attach(&tx)?;
         }
         tracking::prepare(&tx, &catalog)?;
         let Some(result) = apply(&tx)? else {

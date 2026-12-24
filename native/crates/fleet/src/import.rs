@@ -1,4 +1,4 @@
-use crate::{validate::Fact, wire::*};
+use crate::{audio::Audio, validate::Fact, wire::*};
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
@@ -40,7 +40,13 @@ impl Mapping {
     }
 }
 
-pub(crate) fn import(db: &Connection, host: &str, t: Tables, shared: &Keys) -> Result<()> {
+pub(crate) fn import(
+    db: &Connection,
+    host: &str,
+    t: Tables,
+    audio: Option<Audio>,
+    shared: &Keys,
+) -> Result<()> {
     let mapped = |key: String| shared.get(&key).cloned().unwrap_or(key);
     let aliases = |raw: &str| -> Result<String> {
         let values: Vec<String> = serde_json::from_str(raw)?;
@@ -88,6 +94,44 @@ pub(crate) fn import(db: &Connection, host: &str, t: Tables, shared: &Keys) -> R
             db.last_insert_rowid()
         };
         projects.assign(id, pid)?;
+    }
+    if let Some(audio) = audio {
+        usage_ledger::audio::install(db)?;
+        let mut insert = db.prepare(
+            "insert into ledger_audio_events(generation_id,call_hash,owner_hash,receipt_hash,
+             timestamp_us,project_id,kind,outcome,requested_ms,elapsed_ms,wav_bytes,allow_estimate)
+             values (?,?,?,?,?,?,?,?,?,?,?,?)",
+        )?;
+        for AudioEvent(
+            gid,
+            call,
+            owner,
+            receipt,
+            at,
+            pid,
+            kind,
+            outcome,
+            request,
+            elapsed,
+            wav,
+            flag,
+        ) in audio.events
+        {
+            insert.execute(params![
+                generations.get(gid)?,
+                call,
+                owner,
+                receipt,
+                at,
+                projects.get(pid)?,
+                kind,
+                outcome,
+                request,
+                elapsed,
+                wav,
+                flag
+            ])?;
+        }
     }
     unique.clear();
     for Model(id, key) in t.model {

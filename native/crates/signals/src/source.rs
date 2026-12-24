@@ -119,10 +119,10 @@ pub struct Stats {
 }
 
 #[derive(Debug, PartialEq)]
-struct Stamp {
+pub(crate) struct Stamp {
     device: u64,
     inode: u64,
-    size: u64,
+    pub(crate) size: u64,
     mtime: std::time::SystemTime,
     #[cfg(unix)]
     ctime: (i64, i64),
@@ -149,7 +149,7 @@ impl Stamp {
     }
 }
 
-fn stamp(file: &File) -> Result<Stamp> {
+pub(crate) fn stamp(file: &File) -> Result<Stamp> {
     let meta = file.metadata()?;
     #[cfg(unix)]
     {

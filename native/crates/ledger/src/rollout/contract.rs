@@ -81,5 +81,6 @@ pub(super) fn install(db: &Connection, receipt: &str) -> Result<()> {
         [PENDING, receipt],
     )?;
     schema::install(db, &GUARDS)?;
+    crate::audio::adopt(db)?;
     Catalog::read(db)?.validate(db)
 }
