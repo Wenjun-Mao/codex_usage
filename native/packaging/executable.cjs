@@ -129,17 +129,47 @@ function pe(data) {
   throw new Error("Unterminated PE import directory");
 }
 
+// Diagnostics only: never rely on the layout of an unverified image for admission.
+function markerLocation(data, offset) {
+  const address = "0x" + offset.toString(16);
+  if (data.readUInt16LE(0) !== 0x5a4d) return address;
+  const h = data.readUInt32LE(0x3c);
+  if (h + 24 > data.length || data.readUInt32LE(h) !== 0x4550) return address;
+  const table = h + 24 + data.readUInt16LE(h + 20);
+  const count = data.readUInt16LE(h + 6);
+  if (count > 96 || table + 40 * count > data.length) return address;
+  for (let p = table; p < table + 40 * count; p += 40) {
+    const rel = offset - data.readUInt32LE(p + 20);
+    if (rel < 0 || rel >= data.readUInt32LE(p + 16)) continue;
+    const name = data.toString("latin1", p, p + 8).split("\0")[0];
+    const section = /^\.[A-Za-z0-9]+$/.test(name) ? name : "section";
+    return address + " (" + section + "+0x" + rel.toString(16) + ")";
+  }
+  return address;
+}
+
 function inspectExecutable(data, target) {
   assert(["darwin-arm64", "win32-x64"].includes(target), "Unsupported target");
   assert(data.length >= 256, "Truncated executable");
   const markers = /pyinstaller|_MEIPASS|libpython|pythonw?(?:\d+(?:\.\d+)*)?\.(?:exe|dll|framework|zip)|Py_Initialize|PyConfig_Init|base_library\.zip|__nuitka|python3?\s+-[cm]|\/bin\/python/i;
+  const reject = (kind, offset) => assert.fail("Python runtime or packer marker: " + kind +
+    " at " + markerLocation(data, offset));
+  const cookie = data.indexOf(Buffer.from("4d45490c0b0a0b0e", "hex"));
+  if (cookie >= 0) reject("MEI", cookie);
   // Only textual names are case-insensitive. Case-folding the four-byte
   // binary PYZ signature also matches addresses such as 0x00000001007a7970.
-  const embedded = value => value.includes("PYZ\0") || markers.test(value);
-  assert(!data.includes(Buffer.from("4d45490c0b0a0b0e", "hex"))
-    && !embedded(data.toString("latin1"))
-    && !embedded(data.toString("utf16le"))
-    && !embedded(data.toString("utf16le", 1)), "Python runtime or packer marker");
+  for (const [encoding, start, width] of [["latin1", 0, 1], ["utf16le", 0, 2], ["utf16le", 1, 2]]) {
+    const value = data.toString(encoding, start);
+    const match = markers.exec(value);
+    if (match) reject("name " + encoding, start + width * match.index);
+    const index = value.indexOf("PYZ\0");
+    if (index >= 0) {
+      const offset = start + width * index;
+      // Include bounded native context for distinguishing instruction/data collisions.
+      const context = data.toString("hex", Math.max(0, offset - 12), offset + 16);
+      reject("PYZ " + encoding + " [" + context + "]", offset);
+    }
+  }
   return target === "darwin-arm64" ? macho(data) : pe(data);
 }
 

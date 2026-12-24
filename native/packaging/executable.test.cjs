@@ -91,3 +91,20 @@ test("archive signatures are binary; pointer bytes are not folded to uppercase",
     assert.throws(() => inspect(withMarker), /Python/);
   }
 });
+
+test("marker rejection reports the byte location without trusting the candidate header", () => {
+  for (const [marker, at, encoding, expected] of [
+    ["PYZ\0", 0x310, "latin1", /PYZ latin1 .* at 0x310 \(\.text\+0x110\)/],
+    ["PYZ\0", 0x311, "utf16le", /PYZ utf16le .* at 0x311 \(\.text\+0x111\)/],
+    ["python312.dll", 0x312, "utf16le", /name utf16le at 0x312/],
+    ["_MEIPASS", 0x311, "latin1", /name latin1 at 0x311/],
+    ["4d45490c0b0a0b0e", 0x310, "hex", /MEI at 0x310/],
+  ]) {
+    const b = windows();
+    b.write(".text", 0x98 + 240);
+    b.write(marker, at, encoding);
+    assert.throws(() => inspect(b), expected);
+    b.writeUInt32LE(0xffffffff, 0x3c);
+    assert.throws(() => inspect(b), /Python runtime or packer marker/);
+  }
+});
