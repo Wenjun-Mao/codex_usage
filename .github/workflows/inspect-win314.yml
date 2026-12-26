@@ -1,0 +1,86 @@
+name: Windows 3.1.4 package inspection
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 8adfe999fb40f961dcd19c601296a8e53387665c
+          persist-credentials: false
+      - uses: ./.github/actions/qualification-tools
+      - name: Compile the pinned release without running or packaging it
+        shell: bash
+        env:
+          PYTHONPATH: scripts
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          uv run --locked python -c 'from build_native_agent import build, clean_env; build("win32-x64", clean_env())'
+      - name: Report bounded exception-table evidence; no artifact or release receipt
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require('node:fs'), assert = require('node:assert/strict');
+          const { createHash } = require('node:crypto');
+          const b = fs.readFileSync('build/native-agent/x86_64-pc-windows-msvc/release/codex-usage-agent.exe');
+          const sha = x => createHash('sha256').update(x).digest('hex');
+          const r = i => b.readUInt32LE(i);
+          const h = r(60), opt = h+24, first = opt + b.readUInt16LE(h+20);
+          assert.equal(b.readUInt16LE(h+4), 0x8664);
+          const count = b.readUInt16LE(h+6);
+          assert(count > 0 && count <= 96);
+          const sections = Array.from({length:count}, (_,i) => {
+            const q = first + i*40;
+            return {name:b.toString('latin1',q,q+8).split('\0')[0], base:r(q+12),
+              start:r(q+20), virtual:r(q+8), size:r(q+16), flags:r(q+36)};
+          });
+          const section = name => sections.find(s=>s.name===name);
+          const code = section('.text'), data = section('.rdata'), table = section('.pdata');
+          const show = (label,fields) => console.log("LAYOUT-" + label,JSON.stringify(fields));
+          const span = (s,at,len) => at >= s.start && at+len <= s.start + Math.min(s.size,s.virtual);
+          const address = (s,rva) => s.start + rva - s.base;
+          const sig = 0x5a5950;
+          const matches = [];
+          for(let j=0; (j=b.indexOf('PYZ\0',j)) >= 0; j++) {
+            assert(matches.length < 8);
+            matches.push(j);
+          }
+          show('PE',{sections,matches,directory:[r(opt+136),r(opt+140)]});
+          assert(r(opt+136)===table.base && r(opt+140)===table.virtual && table.virtual % 12 === 0);
+          for(const j of matches) {
+            const a = sections.find(s=>span(s,j,4));
+            show('MATCH',{at:j,name:a.name,relative:j-a.start,near:b.toString('hex',j-64,j+68)});
+            if(a!==data) continue;
+            for(let k=j-4;k>j-8192 && span(data,k,40);k-=4) {
+              if(r(k)!==0x19930522) continue;
+              const map = address(data,r(k+8)), limit = map+r(k+4)*8;
+              const pairs = address(data,r(k+24)), end = pairs+r(k+20)*8;
+              if(!span(data,map,limit-map)||!span(data,pairs,end-pairs)) continue;
+              if(!((map<=j && j<limit)||(pairs<=j && j<end))) continue;
+              const meta = k+data.base-data.start;
+              const refs = [];
+              for(let t=data.start;t<data.start+data.virtual-4;t+=4) {
+                if(r(t)===meta && refs.length<10) refs.push([t,b.toString('hex',t-32,t+4)]);
+              }
+              show('EH',{k,meta,values:Array.from({length:10},(_,i)=>r(k+4*i)),map,limit,pairs,end,refs,
+                digest:sha(b.subarray(k,end)),prefix:b.toString('hex',k-48,k),tail:b.toString('hex',end-16,end+16)});
+              if(end-k>0 && end-k<=2048) show('ARRAY',{body:b.toString('hex',k,end)});
+              break;
+            }
+          }
+          for(let i=0;i<table.virtual/12;i++) {
+            const pos = table.start+i*12, start = r(pos), end = r(pos+4);
+            if(start>sig || end<sig) continue;
+            const at = address(code,start), len=end-start, u=address(data,r(pos+8));
+            assert(span(code,at,len) && span(data,u,24));
+            show('ENTRY',{i,pos,start,end,unwind:r(pos+8),proof:b.toString('hex',u,u+24),
+              hash:sha(b.subarray(at,at+len)),bytes:b.toString('hex',at,at+Math.min(len,256)),
+              neighbors:b.toString('hex',pos-24,pos+36)});
+          }
+          JS
