@@ -9,7 +9,7 @@ use super::{
 use crate::{
     checkpoint::{Catalog, Saved},
     history::History,
-    inventory::Source,
+    inventory::{Source, WINDOW},
     plan::Group,
     schedule::{self, guard_bytes},
 };
@@ -35,12 +35,27 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    fn enqueue(&mut self, old: &Catalog, covered: Option<&Covered>) {
+    fn enqueue(&mut self, old: &Catalog, covered: Option<&Covered>, revisit: bool) {
+        let queued = revisit.then(|| {
+            self.pending
+                .iter()
+                .map(|&(id, _)| id)
+                .collect::<BTreeSet<_>>()
+        });
         let mut candidates: Vec<_> = old
             .values()
             .filter(|s| s.mtime >= LAUNCH_NS && s.guards.offset > 0)
-            .filter(|s| !covered.is_some_and(|seen| seen.includes(s)))
-            .filter_map(|s| Some((s.mtime, s.generation?, s.guards.offset)))
+            .filter_map(|s| {
+                let id = s.generation?;
+                let repair = queued
+                    .as_ref()
+                    .is_some_and(|ids| guarded(s) && !ids.contains(&id));
+                (repair || !covered.is_some_and(|seen| seen.includes(s))).then_some((
+                    s.mtime,
+                    id,
+                    s.guards.offset,
+                ))
+            })
             .collect();
         if candidates.is_empty() {
             return;
@@ -101,7 +116,7 @@ impl Queue {
     }
 }
 
-pub(super) fn eligible(p: &Saved, s: &Source) -> bool {
+fn bound(p: &Saved, s: &Source) -> bool {
     p.valid
         && p.bound
         && !p.missing
@@ -118,6 +133,10 @@ pub(super) fn eligible(p: &Saved, s: &Source) -> bool {
         && p.guards.offset <= s.stamp.size
         && p.inode == s.stamp.inode
         && p.device == s.stamp.device
+}
+
+pub(super) fn eligible(p: &Saved, s: &Source) -> bool {
+    bound(p, s)
         && p.receipt.as_ref().is_some_and(|r| {
             r.generation == p.generation
                 && r.offset == p.guards.offset
@@ -128,6 +147,51 @@ pub(super) fn eligible(p: &Saved, s: &Source) -> bool {
                             || (s.stamp.size > stamp.size && stamp.size >= r.offset))
                 })
         })
+}
+
+// Schema-7 writers can publish a full checkpoint without a native inventory
+// receipt. Only the foreground can verify this case, and only when the two
+// stored hashes cover every byte. Never issue a language receipt for it.
+fn guarded(p: &Saved) -> bool {
+    p.receipt.is_none()
+        && p.generation.is_some()
+        && p.mtime >= LAUNCH_NS
+        && p.guards.offset == p.size
+        && (1..=2 * WINDOW).contains(&p.size)
+}
+
+fn verified_foreign(db: &Connection, key: &str, g: &Group, p: &Saved, s: &Source) -> Result<bool> {
+    if !guarded(p)
+        || !bound(p, s)
+        || !g.warm
+        || g.files.len() != 1
+        || s.compressed.is_some()
+        || p.inode == 0
+        || p.device == 0
+        || p.size != s.stamp.size
+        || p.mtime != s.stamp.mtime
+        || !s
+            .id
+            .as_ref()
+            .is_some_and(|id| id.logical == p.session && id.physical == p.session)
+        || !p.state.as_ref().is_some_and(|st| {
+            st.root_metadata.is_some()
+                && !st.root_session_is_fork
+                && st.history_gap_ordinal.is_none()
+        })
+        || !db
+            .prepare_cached(
+                "SELECT 1 FROM ledger_sources WHERE source_key=? AND is_missing=0 AND is_stale=0",
+            )?
+            .exists([key])?
+    {
+        return Ok(false);
+    }
+    match crate::checkpoint::verify(db, key, p, true) {
+        Ok(()) => Ok(true),
+        Err(e) if e.is::<rusqlite::Error>() => Err(e),
+        Err(_) => Ok(false),
+    }
 }
 
 impl Queue {
@@ -249,7 +313,14 @@ pub(crate) fn recover(
     queue.partial |= old
         .values()
         .any(|p| p.generation.is_some() && p.mtime < LAUNCH_NS);
-    queue.enqueue(old, covered.as_ref().filter(|_| consistent));
+    // 3.1.3 recorded boundaries even when it couldn't inspect a foreign
+    // checkpoint. Revisit those once, preserving pending work and other gaps.
+    let revisit = old.values().any(guarded)
+        && db.execute(
+            "INSERT OR IGNORE INTO schema_meta VALUES('native-sound-guarded-v1','1')",
+            [],
+        )? == 1;
+    queue.enqueue(old, covered.as_ref().filter(|_| consistent), revisit);
     let ready = queue.rotate(old, rotations);
     Covered::record(db)?;
     let mut changed = false;
@@ -273,7 +344,13 @@ pub(crate) fn recover(
             continue;
         };
         let source = &h.inventory.files[g.files[0]];
-        if !eligible(p, source) || end == 0 || end > p.guards.offset {
+        if end == 0
+            || end > p.guards.offset
+            || !(eligible(p, source)
+                || (end == p.guards.offset
+                    && !queue.needs_anchor(id)
+                    && verified_foreign(db, key, g, p, source)?))
+        {
             queue.retry(id, end);
             continue;
         }

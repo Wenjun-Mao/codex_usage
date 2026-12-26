@@ -30,13 +30,32 @@ pub(super) fn read(
 ) -> Result<Window> {
     let mut input = s.open()?;
     let n = p.guards.offset;
+    let windows = input.windows(n, bytes)?;
     ensure!(
-        end <= n && input.windows(n, bytes)?.guards(n) == p.guards,
+        end <= n && windows.guards(n) == p.guards,
         "audio prefix changed"
     );
     let start = low.saturating_sub(1);
     let limit = (end + OVERLAP).min(n);
-    let block = read_at(&mut input, start, limit - start, bytes)?;
+    let block = if p.receipt.is_none() {
+        // Decode exactly the authenticated bytes, not a second read. The
+        // head and tail may overlap or coincide, but must never leave a gap.
+        let mut block = windows.head;
+        let tail = windows.tail;
+        ensure!(
+            low == 0 && end == n && n <= (block.len() + tail.len()) as u64,
+            "unguarded audio range"
+        );
+        let overlap = block.len() + tail.len() - n as usize;
+        ensure!(
+            block[block.len() - overlap..] == tail[..overlap],
+            "audio guards disagree"
+        );
+        block.extend_from_slice(&tail[overlap..]);
+        block
+    } else {
+        read_at(&mut input, start, limit - start, bytes)?
+    };
     s.check(&input)?;
     let mut facts = Vec::new();
     let mut anchor = Anchor::Unknown;

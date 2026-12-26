@@ -9,6 +9,8 @@
   starting extra quota probes. Manual Only stays manual.
 - Skip blocks that cannot contain Sound receipts while preserving turn
   ownership checks, existing estimates and deduplication.
+- Recover Sound calls missed on upgrades from older collectors when the
+  saved checksums cover the entire log. Leave unverifiable history partial.
 
 ## 3.1.3 - 2026-12-24
 

@@ -73,6 +73,15 @@ of a split boundary and recheck any 3.1.3 deferred matches lacking that
 proof. Reconfirm the unique project when resolving a deferred turn.
 Do not persist the raw turn ID or a fragment of the source.
 
+An older schema-7 writer can leave a trusted checkpoint without a native
+inventory receipt. In foreground capture only, recover a single unchanged
+plaintext log when both 64 KiB guards together cover all bytes, the owner
+is unambiguous, and the original language and ledger rows agree. Decode
+the checked bytes directly. Revisit these boundaries once on upgrade from
+3.1.3 without resetting existing cursors or clearing other partial coverage.
+Never mint a language receipt from this check or assume that the unguarded
+middle of a longer file is unchanged.
+
 An interrupted pass rolls back together with its cursor. A changing source
 cannot consume another source's grant or publish an unchecked receipt.
 Only a verified foreground rotation can transfer pending prefix recovery.

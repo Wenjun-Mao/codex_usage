@@ -1,4 +1,6 @@
 mod common;
+#[path = "audio/foreign.rs"]
+mod foreign;
 #[path = "audio/idle.rs"]
 mod idle;
 use common::*;
