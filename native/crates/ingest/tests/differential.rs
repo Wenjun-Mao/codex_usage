@@ -100,6 +100,11 @@ fn equal(f: &Fixture, other: &Path) {
                 for field in ["speed_state", "image_capture"] {
                     v.as_object_mut().unwrap().shift_remove(field);
                 }
+                // Python does not publish a Sound turn boundary. Only the
+                // closed state may be serialized by the native collector.
+                if let Some(flag) = v.as_object_mut().unwrap().shift_remove("audio_turn_closed") {
+                    assert_eq!(flag, true);
+                }
                 v.sort_all_objects();
                 Ok(v)
             })

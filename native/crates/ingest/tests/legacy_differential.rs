@@ -112,6 +112,7 @@ assert sum(r.usage.total_tokens for r in load_ledger_records(ledger))==(100 if m
             assert_eq!(f.capture()["source_bytes_read"], 0);
         }
         if mode == "winner" {
+            let mirror = f.home.join("held").metadata().unwrap();
             reference(
                 &f,
                 r#"
@@ -127,9 +128,37 @@ mirror=home/'archived_sessions'/next((home/'sessions').glob('*_*jsonl')).name
                 f.scalar::<i64>("select count(*) from parser_checkpoints"),
                 2
             );
-            assert_eq!(f.capture()["source_bytes_read"], 0);
+            // Recheck the selected replica's guards and read its Sound window.
+            assert_sound_only(&f, &f.capture(), &mirror, true);
         }
     }
+}
+
+// The legacy writer knows nothing about Sound. Its handoff must not
+// reparse language or reread an already checked boundary on the next pass.
+fn assert_sound_only(f: &Fixture, v: &serde_json::Value, source: &std::fs::Metadata, window: bool) {
+    let launch = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_984_000);
+    let guard = if source.modified().unwrap() >= launch {
+        source.len()
+    } else {
+        0
+    };
+    assert!(source.len() <= 64 * 1024);
+    let block = if window { guard } else { 0 };
+    assert_eq!(v["file_errors"], 0);
+    assert_eq!(v["files_parsed"], 0);
+    assert_eq!(v["history_bytes"], guard);
+    assert_eq!(v["parse_bytes"], block);
+    assert_eq!(v["source_bytes_read"], guard + block);
+    assert_eq!(
+        f.scalar::<i64>("SELECT count(*) FROM ledger_audio_events"),
+        0
+    );
+    let rev = f.revision();
+    let again = f.capture();
+    assert_eq!(again["source_bytes_read"], 0);
+    assert_eq!(again["file_errors"], 0);
+    assert_eq!(f.revision(), rev);
 }
 
 #[test]
@@ -169,7 +198,8 @@ finish(home,max_bytes=1024**2,source_key=key)
         );
         let v = f.capture();
         assert_eq!(v["file_errors"], 0, "{v}");
-        assert_eq!(v["source_bytes_read"], 0);
+        // The two guards cover the original file: no separate block read.
+        assert_sound_only(&f, &v, &base.metadata().unwrap(), false);
         assert_eq!(f.totals(), [100, 20, 30]);
         append(&page, &[token(170, 6)]);
         assert_eq!(f.capture()["files_appended"], 1);
