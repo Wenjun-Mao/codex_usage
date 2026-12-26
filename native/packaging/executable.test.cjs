@@ -128,9 +128,57 @@ test("matching Windows instruction bytes alone never authorize a PYZ marker", ()
   assert.throws(() => inspect(b), /name utf16le at 0xc01/);
 });
 
+test("the Windows pair is neither a general duplicate nor a section-name exception", () => {
+  const image = Buffer.alloc(0x2000);
+  windows().copy(image);
+  const first = 0x98 + 240;
+  image.writeUInt16LE(3, 0x86);
+  for (const [i, name] of [".text", ".rdata", ".pdata"].entries()) {
+    const s = first + 40 * i;
+    image.write(name, s);
+    image.writeUInt32LE(512, s + 8);
+    image.writeUInt32LE(0x1000 * (i + 1), s + 12);
+    image.writeUInt32LE(i === 2 ? 0x1a00 : 512, s + 16);
+    image.writeUInt32LE((i + 1) * 512, s + 20);
+    image.writeUInt32LE(i ? 0x40000040 : 0x60000020, s + 36);
+  }
+  assert.deepEqual(inspect(image).imports, ["kernel32.dll"]);
+  image.writeUInt32LE(0x005a5950, 0x450);
+  image.writeUInt32LE(0x005a5950, 0x600);
+  assert.throws(() => inspect(image), /PYZ latin1 at 0x450/);
+  image.writeUInt32LE(0x005a5950, 0x800);
+  assert.throws(() => inspect(image), /PYZ latin1 at 0x800/);
+});
+
 // Supply the extracted collector explicitly for a release replay. No binary
 // fixture in the repository, no network, and never execute the supplied file.
-if (process.argv[2]) {
+if (process.argv[2] === "--exception-pair") {
+  test("Windows 3.1.4 pair is bound to the exact function and metadata", () => {
+    const image = readFileSync(process.argv[3]);
+    const map = image.indexOf("PYZ\0");
+    const entry = image.indexOf("PYZ\0", map + 1);
+    assert.equal(map, 0xf3dddc);
+    assert.equal(entry, 0x101c68c);
+    const fn = 0x5a5950 - 0x1000 + 0x400;
+    const before = Buffer.from(image);
+    assert.equal(inspectRelease(image, "win32-x64").format, "PE32+ x64 Windows");
+    assert.deepEqual(image, before);
+    const h = image.readUInt32LE(0x3c);
+    for (const at of [fn, fn + 138, fn + 328, map - 84, map - 64, map - 40,
+      map - 4, map, map + 23, entry, entry + 4, entry + 8, entry + 12, entry + 20,
+      h + 24 + 136, h + 24 + 140]) {
+      const copy = Buffer.from(image);
+      copy[at] ^= 1;
+      assert.throws(() => inspect(copy), /Python runtime or packer marker/);
+    }
+    for (const [value, encoding] of [["PYZ\0", "latin1"], ["PYZ\0", "utf16le"],
+      ["libpython", "latin1"], ["4d45490c0b0a0b0e", "hex"]]) {
+      const copy = Buffer.from(image);
+      copy.write(value, fn - 600, encoding);
+      assert.throws(() => inspect(copy), /Python runtime or packer marker/);
+    }
+  });
+} else if (process.argv[2]) {
   test("real Windows 3.1.3 load remains bound to the exact approved function", () => {
     const image = readFileSync(process.argv[2]);
     const marker = image.indexOf("PYZ\0");

@@ -56,8 +56,9 @@ the four bytes of the PYZ marker. A section name or opcode match is not
 proof. Require a single occurrence, the whole function's exact SHA-256,
 the PE exception record and matching unwind bytes, and both adjacent
 loads targeting the expected zero-initialized globals in writable,
-non-executable data. Any other occurrence, including UTF-16, still fails
-inspection.
+non-executable data. That single instruction case cannot be combined with
+the exception-record case below. Any other occurrence, including UTF-16,
+still fails inspection.
 
 The reference was derived independently from the verified 3.0.0, 3.1.0,
 3.1.1 and 3.1.2 Windows packages. To reproduce, use each official collector
@@ -79,3 +80,32 @@ Replay the positive and negative cases against a verified 3.1.3 Windows
 collector extracted from the VSIX, without launching it:
 
 `node native/packaging/executable.test.cjs /path/to/codex-usage-agent.exe`
+
+### Paired exception records in 3.1.4
+
+The [bounded Windows inspection](https://github.com/Wenjun-Mao/codex_usage/actions/runs/51881522246)
+of `8adfe99` found two exact hits. Both encode the same function RVA
+`0x005a5950`: the first IP-to-state entry at file offset `0xf3dddc` and
+[x64 runtime function](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
+19169 at `0x101c68c`. Require the three measured section layouts, sorted
+non-overlapping exception directory, exact function and cleanup bounds,
+and references through the unwind and language-handler data. Check the
+full 329 code bytes and all 108 bytes of both unwind records, function
+descriptor and maps against their pinned digests. No candidate bytes are
+modified or omitted from those hashes. An additional marker still fails.
+
+Independent check: in the official 3.0.0 through 3.1.3 Windows collectors
+the corresponding zero-based exception indices are 15956, 15973, 17956,
+17737 and 19033. In the first qualified 3.1.4 candidate they are at 19117.
+Use scratch copies only. In the function, resolve the two signed 32-bit
+displacements at offsets 138 and 294 to the measured target RVAs
+`0x4cdf10` and `0x26370` relative to the new start plus 142 and 298.
+In the 108 bytes starting at the first unwind record, set the handler
+RVA at 16 to `0xaff170`. Rebase the 32-bit fields at 20, 44 and 60 by
+the change in unwind RVA (new `0xf3f388`); rebase 80, 84, 92 and 100 by
+the change in function RVA. All six references produce both exact digests.
+
+For the actual extracted 3.1.4 collector, run the following without launching
+it. This also rejects changed code, records, directory bounds and new markers:
+
+`node native/packaging/executable.test.cjs --exception-pair /path/to/codex-usage-agent.exe`

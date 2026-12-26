@@ -124,7 +124,54 @@ function verifiedLoad(data, opt, sections, offset) {
       "6a0156aa391b4016954ffb4441f72f22cfa50b20fd5eb489329632130dba6af4";
 }
 
-function pe(data, signature) {
+// In 3.1.4 the function RVA 0x005a5950 appears twice: its RUNTIME_FUNCTION
+// entry and its first IP-to-state mapping. Require both records to describe
+// the same measured function. See native/qualification/release.md.
+function verifiedExceptionPair(data, opt, sections, map, entry) {
+  const exact = (name, flags, base, start, virtual, size) => {
+    const matches = sections.filter(s => s.name === name);
+    const [a] = matches;
+    if (matches.length !== 1 || a.flags !== flags || a.base !== base || a.start !== start
+      || a.virtual !== virtual || a.size !== size) return;
+    if (sections.some(s => s !== a && (
+      (s.start < a.start + a.size && a.start < s.start + s.size)
+      || (s.base < a.base + Math.max(a.virtual, a.size)
+        && a.base < s.base + Math.max(s.virtual, s.size))))) return;
+    return a;
+  };
+  const code = exact(".text", 0x60000020, 0x1000, 0x400, 0xb58570, 0xb58600);
+  const info = exact(".rdata", 0x40000040, 0xb5a000, 0xb58a00, 0x484ec4, 0x485000);
+  const table = exact(".pdata", 0x40000040, 0xfe8000, 0xfe4400, 0x71fb8, 0x72000);
+  if (!code || !info || !table) return false;
+  const r = p => data.readUInt32LE(p);
+  const dir = opt + 112 + 3 * 8;
+  const stop = table.start + table.virtual;
+  if (r(dir) !== table.base || r(dir + 4) !== table.virtual || table.virtual > table.size
+    || table.virtual % 12 || entry !== table.start + 19169 * 12 || entry + 24 > stop) return false;
+  // No overlapping record or alternative owner for this code range.
+  for (let p = table.start; p < stop; p += 12) {
+    if (r(p) >= r(p + 4) || (p > table.start && r(p - 8) > r(p))) return false;
+  }
+  const first = 0x005a5950;
+  const unwind = r(entry + 8);
+  const fn = code.start + first - code.base;
+  const at = info.start + unwind - info.base;
+  if (r(entry) !== first || r(entry + 4) !== first + 329
+    || r(entry + 12) !== first + 336 || r(entry + 16) !== first + 433
+    || r(entry + 20) !== unwind + 24 || fn < code.start
+    || fn + 433 > code.start + Math.min(code.size, code.virtual)
+    || at < info.start || at + 108 > info.start + Math.min(info.size, info.virtual)) return false;
+  // The handler references the function descriptor after two unwind records.
+  // Its single cleanup action and three IP states follow that descriptor.
+  if (r(at + 20) !== unwind + 36 || r(at + 44) !== unwind + 76
+    || r(at + 60) !== unwind + 84 || r(at + 80) !== first + 336 || map !== at + 84) return false;
+  const digest = (start, length) =>
+    createHash("sha256").update(data.subarray(start, start + length)).digest("hex");
+  return digest(fn, 329) === "cc852275349cbbe8ab2eded03a5c50db5d24a0543d4bd31a3b0c34d25546b03b"
+    && digest(at, 108) === "c8949da3791bb82ac4b274a17f701db06afe4d5faa72fc5cee524909494fff77";
+}
+
+function pe(data, signatures) {
   const header = data.readUInt32LE(0x3c);
   assert(data.readUInt16LE(0) === 0x5a4d && header >= 64 && header + 24 <= data.length
     && data.readUInt32LE(header) === 0x4550 && data.readUInt16LE(header + 4) === 0x8664
@@ -158,8 +205,10 @@ function pe(data, signature) {
   // Local unsigned builds only. No certificates/overlays, bound, delay or CLR imports.
   assert(imageEnd === data.length && [4, 11, 13, 14].every(i =>
     data.readBigUInt64LE(opt + 112 + i * 8) === 0n), "Unexpected PE overlay or directory");
-  if (signature !== undefined && !verifiedLoad(data, opt, sections, signature)) {
-    rejectMarker(data, "PYZ latin1", signature);
+  if (signatures.length && !(signatures.length === 1
+    ? verifiedLoad(data, opt, sections, signatures[0])
+    : verifiedExceptionPair(data, opt, sections, signatures[0], signatures[1]))) {
+    rejectMarker(data, "PYZ latin1", signatures[0]);
   }
   const length = data.readUInt32LE(opt + 124);
   const { offset } = locate(data.readUInt32LE(opt + 120), length);
@@ -210,20 +259,19 @@ function inspectExecutable(data, target) {
   if (cookie >= 0) rejectMarker(data, "MEI", cookie);
   // Only textual names are case-insensitive. Case-folding the four-byte
   // binary PYZ signature also matches addresses such as 0x00000001007a7970.
-  let signature;
+  const signatures = [];
   for (const [encoding, start, width] of [["latin1", 0, 1], ["utf16le", 0, 2], ["utf16le", 1, 2]]) {
     const value = data.toString(encoding, start);
     const match = markers.exec(value);
     if (match) rejectMarker(data, "name " + encoding, start + width * match.index);
-    const index = value.indexOf("PYZ\0");
-    if (index >= 0) {
+    for (let index = value.indexOf("PYZ\0"); index >= 0; index = value.indexOf("PYZ\0", index + 1)) {
       const offset = start + width * index;
       if (target !== "win32-x64" || width !== 1 || offset < 500 || offset + 1028 > data.length
-        || value.indexOf("PYZ\0", index + 1) !== -1) rejectMarker(data, "PYZ " + encoding, offset);
-      signature = offset;
+        || signatures.length === 2) rejectMarker(data, "PYZ " + encoding, offset);
+      signatures.push(offset);
     }
   }
-  return target === "darwin-arm64" ? macho(data) : pe(data, signature);
+  return target === "darwin-arm64" ? macho(data) : pe(data, signatures);
 }
 
 module.exports = { inspectExecutable };
