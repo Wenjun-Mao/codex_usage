@@ -46,6 +46,40 @@ separate frozen-package macOS editor proof. Python remains a reference
 and test driver. Only Linux core consumes a Python preparation receipt in
 3.x. A 2.x runtime artifact is not a substitute for either Rust build.
 
+### Standard 3.x Release Sequence
+
+Use one coordinator and one immutable source per attempt. Overlap independent
+checks, not approvals or publication writes.
+
+1. Run focused regressions first. During hosted qualification, finish local
+   gates and separately authorized offline rehearsals in isolated directories.
+   Reserve a quiet window for timing-sensitive browser checks. Serialize Cargo
+   feature sets sharing a target, or isolate the targets.
+2. Rehearse the oldest deployed writer on disposable data. Check continuity,
+   exact totals, recovery and a second pass. Preserve failed attempts. A
+   source or contract change requires fresh proof.
+3. Use the inspected pair for authorized integration checks while the
+   credential-free dry run finishes. Require both, all local and hosted gates,
+   and any required live compatibility checks before tagging. A private
+   rollout needs its own authorization, recovery copy and verified startup.
+4. With release approval, promote once. A read-only scheduled refresh check
+   may overlap promotion only if it is not a prerequisite. Do not switch
+   writers during the observation. Verify both public downloads, automatic
+   refresh and each independently authorized collector rollout separately.
+
+Measured with the [release timeline](#timing-a-release), from qualification
+intent to both verified downloads:
+
+| Interval | [3.1.3](2026-12-24-3.1.3-published.md) | [3.1.4](2026-12-25-3.1.4-published.md) |
+| --- | ---: | ---: |
+| Final candidate | 57m 18s | 37m 49s |
+| All attempts | 2h 19m 28s | 1h 41m 45s |
+| Within final candidate: dry run observed to promotion intent | 19m 35s | 3m 53s |
+
+The shorter handoff accounts for 15m 42s of the difference. Runner and
+catalog time also varied. These are two releases, not a guaranteed saving.
+The intervals exclude development and post-publication fleet acceptance.
+
 ### Qualification Runtime Reuse
 
 The dual-platform pilot below documents the 2.x contract. For 3.x, do
