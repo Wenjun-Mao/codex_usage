@@ -10,9 +10,10 @@ x64, macOS targets ARM64. Use a disposable user profile and synthetic data.
 uv sync --all-groups --locked
 npm ci --prefix extensions/vscode
 cargo fmt --manifest-path native/Cargo.toml --all -- --check
-cargo clippy --manifest-path native/Cargo.toml --workspace --locked --all-targets -- -D warnings
+cargo clippy --manifest-path native/Cargo.toml --workspace --locked --all-targets --features usage-fleet/managed-export,usage-web/private-dashboard -- -D warnings
 uv run --locked python scripts/native_notices.py --check
 node --test native/packaging/executable.test.cjs
+node --test native/private-host/test/*.test.cjs  # macOS
 uv run --locked python scripts/qualify_rust.py darwin-arm64
 npm run package:vsix:mac --prefix extensions/vscode
 uv run --locked python scripts/verify-vsix-archive.py output/releases/codex-usage-companion-darwin-arm64.vsix darwin-arm64
@@ -24,6 +25,11 @@ cross-compiled binary as proof. The release test runner exercises:
 - The locked workspace, recording separately any opt-in differential tests
   not executed. Run the private reference tests only in their dedicated
   environment. They are not counted as hosted passes.
+- The workspace run includes `usage-fleet/managed-export` and
+  `usage-web/private-dashboard`. Verify [the mapped replacement tests](../../scripts/verification/rust-retirement.json)
+  and target-specific reader checks by name, not just suite size. The
+  [test handoff](../../docs/adr/0078-private-rust-and-test-handoff.md)
+  does not enable either private feature in the packaged agent.
 - The production-only agent with synthetic home, settings, trusted probes
   and registration boundaries. Ordinary developer builds stay isolated.
 - The original released writer and a snapshot reader. Adoption must keep

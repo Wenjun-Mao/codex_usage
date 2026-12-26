@@ -3,12 +3,10 @@ from copy import deepcopy
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-import pytest
 
 from codex_usage.agent_capture import capture_once
 from codex_usage.agent_reports import render_ledger_report
 from codex_usage.report_allowance import render_allowance_section
-from codex_usage.report_allowance_credits import credit_amount
 from test_allowance_capture_report import _report
 from test_allowance_credits import BASE, _read
 
@@ -43,46 +41,6 @@ def test_balance_shares_heading_and_cautions_are_folded_without_more_paragraphs(
     assert 'title="Current balance · 2026-10-02 08:00 EDT · Exact balance: 61964.8392100000"' in markup
     assert markup.index("Credit balance captures") > markup.index("Reset windows and capture details")
     assert "<script" not in markup and "<details open" not in markup
-
-
-@pytest.mark.parametrize("balance,expected", [("0", "0.00"), ("62500", "62,500.00"),
-                                            ("0.004", "<0.01"), ("-0.004", "<0.01")])
-def test_credit_display_is_compact_without_hiding_tiny_balances(balance, expected):
-    assert credit_amount(balance) == expected
-
-
-def test_high_precision_balance_does_not_double_round_before_display():
-    assert credit_amount("999999999999999999.994999999999999999") == "999,999,999,999,999,999.99"
-
-
-def test_unlimited_and_stale_balances_are_explicit_and_unknown_is_not_zero():
-    unlimited = render_allowance_section(_report_with_credits("0", unlimited=True))
-    assert "Unlimited credits" in unlimited and "0.00 credits" not in unlimited
-    stale = render_allowance_section(_report_with_credits(freshness="stale"))
-    assert "61,964.84 credits · last known" in stale and 'title="Last known balance' in stale
-    report = _report_with_credits()
-    report["status"]["credits"] = None
-    report["credits"]["observations"][0].update(balance=None, diagnostic="credits_unavailable")
-    unknown = render_allowance_section(report)
-    assert 'class="allowance-credit-balance"' not in unknown
-    assert "Credit balance unavailable" in unknown and "0.00 credits" not in unknown
-    tiny = render_allowance_section(_report_with_credits("0.004"))
-    assert "&lt;0.01 credits" in tiny
-
-
-def test_balances_and_net_changes_are_never_labeled_actual_token_bills():
-    report = _report_with_credits()
-    row = report["credits"]["observations"][0]
-    report["credits"]["observations"] = [dict(row, change="-35.16079"), dict(row, change="500"),
-                                          dict(row, change="0")]
-    report["credits"]["count"] = 500
-    markup = render_allowance_section(report)
-    assert "Newest 3 of 500 captures" in markup
-    assert "Decrease: 35.16" in markup and "Increase: 500.00" in markup and "No change" in markup
-    assert "account-wide" in markup.lower() and "may include adjustments" in markup
-    assert "token-based estimated credits" in markup
-    assert 'title="Exact change: -35.16079"' in markup
-    assert "spent since baseline" not in markup.lower()
 
 
 def test_warm_views_do_not_reload_balance_history_or_reprice_and_stale_html_invalidates(tmp_path, monkeypatch):

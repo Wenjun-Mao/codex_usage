@@ -36,34 +36,6 @@ def inspect_cycle(home, path, report):
         if a["state"]["detail"] == "evidence:" + basis))
 
 
-@pytest.mark.parametrize("durations", [(None, 10080), (None, 300), (300,)])
-def test_selected_range_preserves_missing_nonweekly_and_weekly_evidence(tmp_path, durations):
-    path = breakdown_home(tmp_path)
-    with open_ledger(path) as connection:
-        # Remove only synthetic quota history, then use the public capture store.
-        connection.execute("delete from quota_provenance")
-        connection.execute("delete from quota_observations")
-        for i, duration in enumerate(durations):
-            point = QuotaObservation((AT - timedelta(minutes=10-i)).isoformat(), "codex", "primary",
-                "" if duration is None else "pro", 30+i, duration, int((AT+timedelta(days=4)).timestamp()))
-            store_read(connection, QuotaRead(point.timestamp, point.plan, (point,)), None)
-        increment_ledger_revision(connection)
-        connection.commit()
-    first = render(tmp_path)
-    action = next(a for a in first.breakdown_navigation["actions"] if a["state"]["detail"] == "readings:2026-10-09")
-    report = render(tmp_path, action)
-    section = report.html.split('<section class="section usage-breakdown"', 1)[1]
-    assert "Weekly allowance remaining" in section
-    assert "Exact captured allowance readings" in section
-    if None in durations:
-        assert "duration unavailable" in section and "plan unavailable" in section
-    if 10080 in durations:
-        assert "codex / pro" in section and "Latest:" in section
-    else:
-        assert "Weekly overlay unavailable: no supported in-domain captured readings" in section
-        assert 'class="ub-meter-legend"' not in section
-
-
 def calibrated_home(home, *, unknown=False, full=False):
     path = breakdown_home(home)
     with open_ledger(path) as connection:

@@ -69,6 +69,8 @@ struct Groups {
     hourly: BTreeMap<Hour, Samples>,
 }
 pub(super) struct Series {
+    // The range summary reports 1-4 eligible samples even without a median.
+    pub count: usize,
     pub summary: Option<Stats>,
     pub daily: BTreeMap<NaiveDate, Stats>,
     pub hourly: BTreeMap<Hour, Stats>,
@@ -82,6 +84,7 @@ fn eligible<K: Ord>(groups: BTreeMap<K, Samples>) -> BTreeMap<K, Stats> {
 impl From<Groups> for Series {
     fn from(groups: Groups) -> Self {
         Self {
+            count: groups.all.rates.len(),
             summary: groups.all.describe(),
             daily: eligible(groups.daily),
             hourly: eligible(groups.hourly),

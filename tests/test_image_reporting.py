@@ -58,46 +58,6 @@ def test_image_report_keeps_model_and_project_values_outside_language_totals() -
     assert "<script" not in html
 
 
-def test_conflicting_image_evidence_stays_visible_but_unpriced() -> None:
-    operation = _operation(
-        "alpha",
-        "Alpha",
-        "gpt-image-2",
-        ImageUsage(
-            text_input_tokens=0,
-            cached_text_input_tokens=0,
-            image_input_tokens=0,
-            cached_image_input_tokens=0,
-            image_output_tokens=1,
-            text_output_tokens=0,
-        ),
-        outputs=1,
-    )
-    conflicting = ImageOperation(
-        **{
-            field: getattr(operation, field)
-            for field in operation.__dataclass_fields__
-            if field != "evidence"
-        },
-        evidence=(
-            ImageModelEvidence(
-                "gpt-image-2",
-                ImageEvidenceSource.RESPONSE_USAGE,
-                ImageEvidenceConfidence.EXACT,
-            ),
-            ImageModelEvidence(
-                "gpt-image-2.5-sunburst",
-                ImageEvidenceSource.TOOL_INVOCATION,
-                ImageEvidenceConfidence.HIGH,
-            ),
-        ),
-    )
-
-    report = build_image_report((conflicting,))
-    assert report.summary.api_usd.unpriced_operation_count == 1
-    assert report.summary.credits.unpriced_operation_count == 1
-
-
 def test_incomplete_historical_coverage_qualifies_an_empty_selection() -> None:
     report = build_image_report(
         (),

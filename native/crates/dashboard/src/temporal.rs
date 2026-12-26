@@ -2,11 +2,11 @@
 use crate::tables;
 use chrono::{Datelike, Days, Months, NaiveDate};
 use std::{collections::BTreeMap, fmt::Write};
-use usage_query::{Selection, Totals, Usage, calendar_label};
+use usage_query::{CostSum, Selection, Usage, calendar_label};
 use usage_view::{escape, number};
 
-fn detail(t: &Totals) -> String {
-    format!("${:.4} | {} tokens", t.usd, number(t.total()))
+fn detail(usd: f64, tokens: i64) -> String {
+    format!("${usd:.4} | {} tokens", number(tokens))
 }
 
 pub fn empty(title: &str, message: &str, compact: bool) -> String {
@@ -75,7 +75,7 @@ fn grid(data: &Usage, partial: bool, compact: bool) -> String {
             } else {
                 ((ratio * 5. + 0.999) as u8).clamp(1, 5)
             };
-            let info = total.map(detail).unwrap_or_else(|| {
+            let info = total.map(|t| detail(t.usd, t.total())).unwrap_or_else(|| {
                 if partial {
                     "No verified usage".into()
                 } else {
@@ -119,7 +119,7 @@ fn bars(data: &Usage, grain: &str, partial: bool, compact: bool) -> String {
         _ => (42, "Daily"),
     };
     let title = format!("{name} API-equivalent cost trend");
-    let mut buckets: BTreeMap<NaiveDate, Totals> = BTreeMap::new();
+    let mut buckets: BTreeMap<NaiveDate, (CostSum, i64)> = BTreeMap::new();
     for (&day, d) in &data.days {
         let key = match grain {
             "week" => day
@@ -128,12 +128,17 @@ fn bars(data: &Usage, grain: &str, partial: bool, compact: bool) -> String {
             "month" => day.with_day(1).unwrap_or(day),
             _ => day,
         };
-        buckets.entry(key).or_default().add(&d.total);
+        let (cost, tokens) = buckets.entry(key).or_default();
+        cost.add(d.total.usd);
+        *tokens += d.total.total();
     }
     if buckets.is_empty() {
         return empty(&title, &no_data(partial, "daily "), compact);
     }
-    let max = buckets.values().map(|d| d.usd).fold(0., f64::max);
+    let max = buckets
+        .values()
+        .map(|(cost, _)| cost.total())
+        .fold(0., f64::max);
     if max <= 0. {
         return empty(
             &title,
@@ -145,7 +150,7 @@ fn bars(data: &Usage, grain: &str, partial: bool, compact: bool) -> String {
     let mut html = format!(
         r#"<div class="daily-bar-chart temporal-{grain}" style="--bar-count: {n}; --bar-min-width: {width}px" role="img" aria-label="{title}"><div class="chart-max-label">${max:.2} max {grain}</div><div class="daily-bars">"#
     );
-    for (idx, (day, total)) in buckets.iter().enumerate() {
+    for (idx, (day, (cost, tokens))) in buckets.iter().enumerate() {
         let (label, main) = match grain {
             "week" => (
                 day.format("%b %-d").to_string(),
@@ -162,10 +167,11 @@ fn bars(data: &Usage, grain: &str, partial: bool, compact: bool) -> String {
             ),
             _ => (day.format("%m/%d").to_string(), day.to_string()),
         };
-        let pct = (total.usd / max * 100.).max(1.);
-        let info = detail(total);
+        let usd = cost.total();
+        let pct = (usd / max * 100.).max(1.);
+        let info = detail(usd, *tokens);
         let (slot, cost) = if compact {
-            let value = escape(&usage_view::money(total.usd));
+            let value = escape(&usage_view::money(usd));
             (
                 format!(r#" style="--bar-index:{idx}""#),
                 format!(r#" data-cost="{value}""#),

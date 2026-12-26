@@ -85,7 +85,14 @@ impl Dashboard {
             now: now.timestamp(),
         };
         let (html, nav, until) = self.engine.visit(snap, |account| {
-            let (html, nav) = allowance::render(account, &s, &id.selected, state.as_ref(), mode)?;
+            let (html, nav) = allowance::panel(
+                account,
+                &s,
+                &id.selected,
+                state.as_ref(),
+                mode,
+                allowance::Layout::Shared,
+            )?;
             Ok((html, nav, deadline(account.report(), &s)?))
         })?;
         tx.commit()?;

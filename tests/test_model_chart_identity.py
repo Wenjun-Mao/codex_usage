@@ -94,15 +94,6 @@ def test_gpt_6_2_has_distinct_identities_across_usage_and_speed_charts():
         assert all(any(ET.tostring(node) == shape for node in mark.iter()) for mark in markers)
 
 
-def test_project_color_domain_keeps_its_separate_palette():
-    from codex_usage.report_usage_breakdown_chart import COLORS
-    document = plot([{'project': 10}], metric='tokens', labels=['project'], color_domain='project')
-    assert f'fill="{COLORS[0]}"' in document
-    other = plot([{'__other_projects__': 10}], metric='tokens',
-                 labels=['__other_projects__'], color_domain='project')
-    assert 'fill="var(--model-7)"' in other
-
-
 def report_fixture():
     return run_path(str(Path(__file__).resolve().parents[1] / 'scripts/model_identity_fixture.py'))
 

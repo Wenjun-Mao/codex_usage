@@ -9,7 +9,7 @@ from codex_usage.agent_paths import ledger_database_path
 from codex_usage.agent_reports import render_ledger_report
 from codex_usage.aggregation import resolve_report_range
 from codex_usage.ledger_schema import open_ledger
-from codex_usage.speed_queries import calendar_buckets, chart_navigation, describe, hour_bucket, speed_aggregates
+from codex_usage.speed_queries import calendar_buckets, describe, hour_bucket, speed_aggregates
 from codex_usage.speed_store import touch
 from speed_test_support import AT, append_rows, response, write_source
 
@@ -38,25 +38,6 @@ def test_hourly_calendar_preserves_dst_offsets(tmp_path, day, hours):
     assert len(buckets) == hours and len(set(buckets)) == hours
     if hours == 25:
         assert len([b for b in buckets if "T01:00:00" in b]) == 2
-
-
-@pytest.mark.parametrize("zone_name,day,hour,minute", [
-    ("Australia/Lord_Howe", "2026-10-04", 3, 0),
-    ("Australia/Lord_Howe", "2026-04-05", 2, 0),
-    ("Pacific/Chatham", "2026-09-27", 3, 50),
-])
-def test_partial_hour_dst_calendar_contains_actual_aggregate_keys(tmp_path, zone_name, day, hour, minute):
-    zone = ZoneInfo(zone_name)
-    local = datetime.fromisoformat(day).replace(hour=hour, minute=minute, tzinfo=zone)
-    write_source(tmp_path, count=5, at=local)
-    capture_once(tmp_path, request_kind="manual", max_workers=1)
-    selected = resolve_report_range("today", zone, now=local.replace(hour=12))
-    with open_ledger(ledger_database_path(tmp_path), read_only=True) as connection:
-        result, _ = speed_aggregates(connection, selected, [], zone)
-    calendar = set(calendar_buckets({"granularity": "hourly", "window_start": day, "window_end": day}, zone))
-    assert result["hourly"] and result["hourly"][0]["n"] == 5
-    assert {point["bucket"] for point in result["hourly"]} <= calendar
-    assert result["hourly"][0]["bucket"].endswith(local.strftime("%z")[:3] + ":" + local.strftime("%z")[3:])
 
 
 @pytest.mark.parametrize("zone_name,day", [
@@ -163,38 +144,6 @@ def test_speed_tooltip_upgrade_invalidates_only_speed_html(tmp_path, monkeypatch
     assert render_ledger_report(tmp_path, **arguments).cache_hit
     with open_ledger(ledger_database_path(tmp_path), read_only=True) as connection:
         assert revision(connection) == before
-
-
-def test_seven_day_windows_clamp_without_changing_global_range(tmp_path):
-    write_source(tmp_path)
-    capture_once(tmp_path, request_kind="manual", max_workers=1)
-    now = datetime(2026, 10, 8, tzinfo=UTC)
-    selected = resolve_report_range("30d", UTC, now=now)
-    with open_ledger(ledger_database_path(tmp_path), read_only=True) as connection:
-        nav = chart_navigation(connection, selected, [], UTC, now, "hourly")
-        assert nav["window_start"] == "2026-10-02" and nav["window_end"] == "2026-10-08"
-        earlier = chart_navigation(connection, selected, [], UTC, now, "hourly", nav["previous"])
-        assert earlier["max_date"] == nav["max_date"]
-        assert earlier["min_date"] == nav["min_date"]
-        assert earlier["next"] == nav["window_start"]
-        with pytest.raises(ValueError):
-            chart_navigation(connection, selected, [], UTC, now, "hourly", "1900-01-01")
-
-
-def test_saved_window_rolls_forward_only_with_prior_range_scope(tmp_path):
-    from datetime import timedelta
-    write_source(tmp_path)
-    capture_once(tmp_path, request_kind="manual", max_workers=1)
-    with open_ledger(ledger_database_path(tmp_path), read_only=True) as connection:
-        previous = chart_navigation(connection, resolve_report_range("today", UTC, now=AT), [], UTC, AT, "hourly")
-        tomorrow = AT + timedelta(days=1)
-        selected = resolve_report_range("today", UTC, now=tomorrow)
-        advanced = chart_navigation(connection, selected, [], UTC, tomorrow, "hourly", previous["window_start"], previous["scope"])
-        assert advanced["window_start"] == advanced["window_end"] == "2026-10-09"
-        with pytest.raises(ValueError):
-            chart_navigation(connection, selected, [], UTC, tomorrow, "hourly", previous["window_start"])
-        with pytest.raises(ValueError):
-            chart_navigation(connection, selected, [], UTC, tomorrow, "hourly", previous["window_start"], "invalid")
 
 
 def test_future_custom_range_keeps_existing_date_validation(tmp_path):

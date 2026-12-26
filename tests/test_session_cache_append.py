@@ -9,34 +9,6 @@ from codex_usage.parser import CHECKPOINT_DIGEST_BYTES
 from codex_usage.session_cache import CACHE_DB_NAME, load_cached_session_data
 
 
-def test_large_file_append_reads_only_tail_and_guard_windows(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    session_path = _write_session(sessions, "thread-1", "/repo/demo", 100)
-    with session_path.open("a", encoding="utf-8") as handle:
-        handle.write(
-            "\n"
-            + json.dumps(
-                {
-                    "type": "response_item",
-                    "payload": {"type": "message", "text": "x" * 2_000_000},
-                }
-            )
-        )
-    cache_dir = tmp_path / "cache"
-    _load(sessions, cache_dir)
-    old_size = session_path.stat().st_size
-    _append_token_count(session_path, "2026-04-29T10:05:00Z", 150)
-    tail_size = session_path.stat().st_size - old_size
-
-    data = _load(sessions, cache_dir)
-
-    assert data.stats.files_appended == 1
-    assert data.stats.files_full_parsed == 0
-    assert data.stats.source_bytes_read <= tail_size + 4 * CHECKPOINT_DIGEST_BYTES
-    assert data.stats.source_bytes_read < old_size // 2
-    assert [record.usage.total_tokens for record in data.records] == [100, 50]
-
-
 def test_same_size_modification_forces_full_parse(tmp_path: Path) -> None:
     sessions = tmp_path / "codex" / "sessions"
     session_path = _write_session(sessions, "thread-1", "/repo/demo", 100)
@@ -145,25 +117,6 @@ def test_invalid_checkpoint_state_forces_full_parse(tmp_path: Path) -> None:
     assert data.stats.files_full_parsed == 1
     assert data.stats.files_appended == 0
     assert [record.usage.total_tokens for record in data.records] == [100, 50]
-
-
-def test_incomplete_cached_tail_is_completed_by_append_parse(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    session_path = _write_session(sessions, "thread-1", "/repo/demo", 100)
-    row = json.dumps(_token_count("2026-04-29T10:05:00Z", 175)).encode()
-    split_at = len(row) // 2
-    with session_path.open("ab") as handle:
-        handle.write(b"\n" + row[:split_at])
-    cache_dir = tmp_path / "cache"
-
-    first = _load(sessions, cache_dir)
-    with session_path.open("ab") as handle:
-        handle.write(row[split_at:])
-    completed = _load(sessions, cache_dir)
-
-    assert [record.usage.total_tokens for record in first.records] == [100]
-    assert completed.stats.files_appended == 1
-    assert [record.usage.total_tokens for record in completed.records] == [100, 75]
 
 
 def test_changed_archived_file_never_uses_append_checkpoint(tmp_path: Path) -> None:

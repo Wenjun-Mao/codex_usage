@@ -1,8 +1,9 @@
 """Verify the real cargo test summaries; optional oracle cases are never wins."""
+from collections import Counter
 import json
 import re
 
-from .policy import canonical, require
+from .policy import ROOT, canonical, require
 
 EVIDENCE = "rust-tests.json"
 REPORTS = "native-reports.json"
@@ -90,6 +91,54 @@ SUMMARY = re.compile(r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) igno
                      r"(\d+) measured; (\d+) filtered out;", re.MULTILINE)
 
 
+def workspace_additions(target):
+    """A higher aggregate count must not hide a missing replacement case."""
+    handoff = json.loads((ROOT / "scripts/verification/rust-retirement.json").read_bytes())
+    # Retained Python witnesses do not waive their native release checks.
+    cases = handoff["removed"] + handoff["supplemental"] + handoff["retained"]
+    names = [name for suite in handoff["suites"].values() for name in suite]
+    required = set(names)
+    require(handoff["decision"] == "0078-private-rust-and-test-handoff"
+            and len(handoff["retained"]) == 3 and len(cases) == 413
+            and len(required) == len(names) == 196
+            and all(re.fullmatch(r"[a-z][a-z0-9_]+", name) for name in names)
+            and all(mapped for _, _, mapped in cases)
+            and required == {name for _, _, mapped in cases for name in mapped},
+            "Incomplete Rust replacement inventory")
+    required.update({
+        "private_project_labels_separate_worker_caches_but_not_accounting_or_actions",
+        "cost_trend_preserves_a_half_unit_tie_across_daily_subtotals",
+        "only_the_fixed_request_is_recognized_and_selectors_always_fail_closed",
+        "managed_export::acl::tests::only_sidecars_can_inherit_from_the_checked_directory",
+        "managed_export::tests::idle_original_exports_without_sources_or_sidecar_creation",
+        "managed_export::tests::wal_uses_only_the_latest_committed_completed_capture",
+        "managed_export::tests::a_partial_commit_never_borrows_an_earlier_success",
+        "managed_export::tests::migration_requires_the_original_sealed_receipt",
+        "managed_export::tests::pending_damaged_guards_audio_and_relayed_evidence_are_refused",
+        "managed_export::tests::a_stale_shared_index_must_not_be_repaired_or_hide_wal_commits",
+    })
+    if target == "darwin-arm64":
+        required.update({
+            "installation_and_path_checks_fail_closed",
+            "live_reader_requires_adoption_and_keeps_detached_snapshot_usable",
+            "recovery_only_updates_invalidate_the_detached_snapshot",
+            "projection::opening_tests::legacy_bytes",
+            "projection::opening_tests::rejects_invalid_or_ambiguous_opening_evidence",
+            "projection::opening_tests::remote_and_combined_classify_only_the_remapped_sources",
+            "bad_event_clock_emits_no_plain_or_compressed_prefix",
+            "timestamps::bad_last_event_publishes_neither_peer_nor_partial_combination",
+            "timestamps::offset_and_fraction_use_the_readers_integer_microseconds",
+            "timestamps::image_accepts_only_the_two_writer_conversions",
+            "timestamps::excluded_timing_can_disagree_but_cannot_change_the_event_clock",
+            "managed_copy_preserves_native_guards_and_binds_remapped_audio",
+            "cannot_import_through_damaged_guards_receipts_or_bindings",
+            "overlapping_last_peer_rolls_back_for_audio_and_nonwinning_image_calls",
+            "no_audio_support_still_marks_combined_and_never_invents_coverage",
+            "private_views_keep_project_selection_freshness_and_the_committed_wal",
+        })
+    return required
+
+
 def summarize(raw, group, target):
     summaries = [tuple(map(int, row)) for row in SUMMARY.findall(raw)]
     require(summaries and all(not (failed or measured or filtered)
@@ -103,6 +152,12 @@ def summarize(raw, group, target):
             f"Missing native test cases ({target}/{group}): passed {len(passed)}/{expected_passed}, "
             f"ignored {len(ignored)}/{expected_ignored}, missing required names: {missing}")
     floor = 345 if target == "win32-x64" else 363
+    if group == "workspace":
+        additions = workspace_additions(target)
+        counts = Counter(passed)
+        invalid = {name for name in additions if counts[name] != 1} | additions.intersection(ignored)
+        require(not invalid, f"Missing or ambiguous replacement cases ({target}): {sorted(invalid)}")
+        floor += len(additions)
     require(len(passed) >= (floor if group == "workspace" else len(REQUIRED[group])),
             "Native suite below qualified baseline")
     require(len(ignored) <= (34 if group == "workspace" else 0), "Unexpected ignored native cases")

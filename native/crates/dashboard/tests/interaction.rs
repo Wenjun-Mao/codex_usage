@@ -262,6 +262,55 @@ fn worker(path: &Path, q: &Query, shift: i64) -> Result<Value> {
 }
 
 #[test]
+fn private_project_labels_separate_worker_caches_but_not_accounting_or_actions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = db_path(&dir);
+    setup(&path)?;
+    let db = usage_ledger::open_writer(&path)?;
+    db.execute(
+        "UPDATE ledger_projects SET project_key='/build/20261220/run_1'",
+        [],
+    )?;
+    drop(db);
+    let mut settings = json!({"timezone":"America/Toronto","project_group":{
+        "label":"Unit <script>", "heading":"Workspaces",
+        "patterns":[["Suite",r"/build/(\d{4})(\d\d)(\d\d)/(\w+)"]]
+    }});
+    let q = invitation();
+    let original = worker(&path, &q, 0)?;
+    let mut dash = Dashboard::default();
+    let first = dash.web_report(&path, &settings, &q, now())?;
+    let html = first["html"].as_str().unwrap();
+    assert_eq!(first["cache_hit"], false);
+    assert!(html.contains("Suite / 2026-12-20 / run_1"));
+    assert!(html.contains("1,290 tokens | 1 run"));
+    for key in [
+        "breakdown_navigation",
+        "report_scope",
+        "speed_navigation",
+        "allowance_navigation",
+    ] {
+        assert_eq!(first[key], original[key], "{key}");
+    }
+    let hit = Dashboard::default().web_report(&path, &settings, &q, now())?;
+    assert_eq!(hit["cache_hit"], true);
+    assert_eq!(hit["html"], html);
+    settings["project_group"]["heading"] = json!("Grouped");
+    let changed = dash.web_report(&path, &settings, &q, now())?;
+    assert_eq!(changed["cache_hit"], false);
+    assert!(
+        changed["html"]
+            .as_str()
+            .unwrap()
+            .contains("<span>Grouped</span>")
+    );
+    let companion = dash.report(&path, &settings, &q, now())?;
+    assert!(!companion["html"].as_str().unwrap().contains("Suite /"));
+    assert_eq!(worker(&path, &q, 1)?["html"], original["html"]);
+    Ok(())
+}
+
+#[test]
 fn worker_reuses_only_verified_deferred_results() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = db_path(&dir);

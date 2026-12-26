@@ -4,6 +4,18 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use usage_query::{Selection, midnight};
 
+/// Recovery can finish a source or change a coverage warning without
+/// advancing the usage revision. Exclude clock-dependent allowance fields.
+pub fn coverage_stamp(db: &Connection) -> Result<String> {
+    ensure!(!db.is_autocommit(), "coverage requires a pinned snapshot");
+    let evidence = json!([
+        usage_account::coverage(db)?,
+        usage_account::images(db)?,
+        usage_metrics::speed_status(db)?,
+    ]);
+    Ok(format!("coverage-v1:{}", usage_view::digest(&evidence)))
+}
+
 /// Read status, all evidence and all timestamps from the caller's transaction.
 pub fn status(db: &Connection, now: DateTime<Utc>) -> Result<Value> {
     ensure!(!db.is_autocommit(), "status requires a pinned snapshot");

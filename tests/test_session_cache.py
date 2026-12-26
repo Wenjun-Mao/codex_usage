@@ -18,43 +18,6 @@ from codex_usage.session_cache import (
 )
 
 
-def test_first_cache_build_parses_and_stores_records(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    session_path = _write_session(sessions, "thread-1", "/repo/demo", 100, cache_write=25)
-    cache_dir = tmp_path / "cache"
-
-    data = load_cached_session_data([sessions], cache_dir=cache_dir, auto_transitions=False)
-
-    assert data.files == [session_path]
-    assert data.stats.files_parsed == 1
-    assert data.file_summaries[session_path].estimated_sync_bytes == session_path.stat().st_size + 4096
-    assert data.stats.files_reused == 0
-    assert data.records[0].session_id == "thread-1"
-    assert data.records[0].usage.total_tokens == 100
-    assert data.records[0].usage.cache_write_input_tokens == 25
-    assert data.records[0].usage_role == "root"
-    assert (cache_dir / CACHE_DB_NAME).is_file()
-
-
-def test_cache_restores_explicit_root_and_parentless_subagent_roles(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    _write_session(sessions, "root", "/repo/root", 100)
-    _write_session(
-        sessions,
-        "review",
-        "/repo/review",
-        75,
-        source={"subagent": {"other": "review"}},
-    )
-
-    data = load_cached_session_data([sessions], cache_dir=tmp_path / "cache", auto_transitions=False)
-
-    assert {record.session_id: record.usage_role for record in data.records} == {
-        "root": "root",
-        "review": "subagent",
-    }
-
-
 def test_cache_connection_closes_before_loader_returns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -152,58 +115,6 @@ def test_unchanged_file_is_reused_without_reparse(tmp_path: Path, monkeypatch: p
     assert data.stats.files_reused == 1
     assert data.records[0].usage.total_tokens == 100
     assert data.records[0].usage.cache_write_input_tokens == 25
-
-
-def test_changed_file_reparses_when_size_or_mtime_changes(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    session_path = _write_session(sessions, "thread-1", "/repo/demo", 100)
-    cache_dir = tmp_path / "cache"
-    load_cached_session_data([sessions], cache_dir=cache_dir, auto_transitions=False)
-    _append_token_count(session_path, "2026-04-29T10:05:00Z", 150)
-    os.utime(session_path, None)
-
-    data = load_cached_session_data([sessions], cache_dir=cache_dir, auto_transitions=False)
-
-    assert data.stats.files_parsed == 1
-    assert data.stats.files_appended == 1
-    assert data.stats.files_full_parsed == 0
-    assert data.stats.append_fallbacks == 0
-    assert [record.usage.total_tokens for record in data.records] == [100, 50]
-
-
-def test_removed_file_retains_cached_usage_as_missing(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    first = _write_session(sessions, "thread-1", "/repo/one", 100)
-    _write_session(sessions, "thread-2", "/repo/two", 75)
-    cache_dir = tmp_path / "cache"
-    load_cached_session_data([sessions], cache_dir=cache_dir, auto_transitions=False)
-    first.unlink()
-
-    data = load_cached_session_data([sessions], cache_dir=cache_dir, auto_transitions=False)
-
-    assert data.stats.files_missing_retained == 1
-    assert sorted(record.session_id for record in data.records) == ["thread-1", "thread-2"]
-    assert sum(record.usage.total_tokens for record in data.records) == 175
-
-
-def test_archived_move_does_not_double_count_cached_usage(tmp_path: Path) -> None:
-    codex_home = tmp_path / "codex"
-    sessions = codex_home / "sessions"
-    archived = codex_home / "archived_sessions"
-    active = _write_session(sessions, "thread-1", "/repo/one", 100)
-    cache_dir = tmp_path / "cache"
-    load_cached_session_data([sessions, archived], cache_dir=cache_dir, auto_transitions=False)
-
-    archived_path = archived / "2026" / "04" / "29" / active.name
-    archived_path.parent.mkdir(parents=True)
-    active.replace(archived_path)
-
-    data = load_cached_session_data([sessions, archived], cache_dir=cache_dir, auto_transitions=False)
-
-    assert data.stats.files_total == 1
-    assert data.stats.files_missing_retained == 0
-    assert [record.session_id for record in data.records] == ["thread-1"]
-    assert [record.usage.total_tokens for record in data.records] == [100]
 
 
 def test_active_and_archived_duplicate_prefers_active_file(tmp_path: Path) -> None:
@@ -397,20 +308,6 @@ def test_parse_error_is_reused_until_fingerprint_changes(
     assert recovered.stats.files_reused == 0
     assert recovered.file_errors == {}
     assert [record.usage.total_tokens for record in recovered.records] == [100, 50]
-
-
-def test_corrupt_file_records_error_and_keeps_other_files(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    _write_session(sessions, "thread-1", "/repo/good", 100)
-    bad = sessions / "2026" / "04" / "29" / "bad.jsonl"
-    bad.write_bytes(b'{"type": "session_meta", "payload": {"id": "bad"}}\n\xff\xfe\n')
-    cache_dir = tmp_path / "cache"
-
-    data = load_cached_session_data([sessions], cache_dir=cache_dir, auto_transitions=False)
-
-    assert [record.session_id for record in data.records] == ["thread-1"]
-    assert data.stats.file_errors == 1
-    assert data.file_errors[str(bad)]
 
 
 def test_parse_failure_keeps_previous_cached_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

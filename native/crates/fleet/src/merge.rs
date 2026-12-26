@@ -3,14 +3,15 @@ use crate::{
     import::{import, shared_projects},
     projection::{self, Identities},
     sandbox::Sandbox,
-    wire::{Export, ImageState, Tables, encode, object},
+    wire::{AudioEvent, Export, ImageState, Tables, encode, object},
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    io::BufReader,
+    fs::File,
+    io::{BufReader, Read},
     path::Path,
 };
 
@@ -21,7 +22,17 @@ struct AudioState {
     calls: HashSet<String>,
     owners: HashSet<String>,
     receipts: HashSet<String>,
-    rows: i64,
+    facts: HashMap<Vec<u8>, usize>,
+}
+
+// Count the original evidence with multiplicity. Only generation and project
+// are local foreign keys, remapped by import rather than transported as facts.
+fn fact(row: &AudioEvent) -> Result<Vec<u8>> {
+    let AudioEvent(_, call, owner, receipt, at, _, kind, outcome, requested, elapsed, wav, flag) =
+        row;
+    Ok(serde_json::to_vec(&(
+        call, owner, receipt, at, kind, outcome, requested, elapsed, wav, flag,
+    ))?)
 }
 
 impl AudioState {
@@ -40,16 +51,13 @@ impl AudioState {
             return Ok(false);
         }
         for row in &audio.events {
+            *self.facts.entry(fact(row)?).or_default() += 1;
             self.calls.insert(row.1.clone());
             self.owners.insert(row.2.clone());
             if !row.3.is_empty() {
                 self.receipts.insert(row.3.clone());
             }
         }
-        self.rows = self
-            .rows
-            .checked_add(audio.events.len().try_into()?)
-            .context("audio overflow")?;
         self.status = Some(match (self.status, audio.status.as_str()) {
             (Some("partial"), _) | (_, "partial") => "partial",
             (Some("pending"), _) | (_, "pending") => "pending",
@@ -65,19 +73,66 @@ impl AudioState {
             db.execute("delete from ledger_meta where key=?", [audio::KEY])?;
             return Ok(());
         };
-        // Count only sources with coverage. A markerless local table must
-        // never gain authority for stray rows from a supported peer's marker.
-        let rows: i64 = db.query_row(&format!("select count(*) {}", audio::TRUSTED), [], |r| {
-            r.get(0)
-        })?;
-        ensure!(rows == self.rows, "fleet audio accounting mismatch");
         let status = if self.missing { "partial" } else { status };
         db.execute(
             "insert or replace into ledger_meta values (?,?)",
             params![audio::KEY, json!({"status":status}).to_string()],
         )?;
+        // Re-read through the binding verifier. In particular a markerless
+        // local row cannot inherit a peer's coverage, even at equal counts.
+        let actual = Audio::read(db)?.context("missing fleet audio")?;
+        ensure!(actual.status == status, "fleet audio coverage mismatch");
+        self.verify(&actual.events)
+    }
+
+    fn verify(mut self, events: &[AudioEvent]) -> Result<()> {
+        for row in events {
+            let key = fact(row)?;
+            let n = self.facts.get_mut(&key).context("unexpected fleet audio")?;
+            *n -= 1;
+            if *n == 0 {
+                self.facts.remove(&key);
+            }
+        }
+        ensure!(self.facts.is_empty(), "missing fleet audio");
         Ok(())
     }
+}
+
+#[test]
+fn audio_accounting_preserves_multiplicity_and_rejects_equal_count_changes() -> Result<()> {
+    let event = |gid| {
+        AudioEvent(
+            gid,
+            "a".repeat(64),
+            "b".repeat(64),
+            "".into(),
+            123,
+            1,
+            "lookup".into(),
+            "attempted".into(),
+            None,
+            Some(0),
+            None,
+            0,
+        )
+    };
+    let source = Audio {
+        status: "complete".into(),
+        events: vec![event(1), event(2)],
+    };
+    let expected = || -> Result<_> {
+        let mut state = AudioState::default();
+        assert!(state.include(Some(&source))?);
+        Ok(state)
+    };
+    let mut remapped = [event(4), event(6)];
+    remapped[0].5 = 42;
+    expected()?.verify(&remapped)?;
+    assert!(expected()?.verify(&remapped[..1]).is_err());
+    remapped[0].9 = None;
+    assert!(expected()?.verify(&remapped).is_err());
+    Ok(())
 }
 
 #[derive(Default, PartialEq)]
@@ -198,7 +253,18 @@ fn finish(db: &Connection, image: ImageState, capture: Option<String>) -> Result
 }
 
 pub(crate) fn build(stage: &Path, mode: &str, mac: Option<&Path>) -> Result<Value> {
-    let guard = Sandbox::get()?;
+    assemble(Sandbox::get()?, stage, mode, mac)
+}
+
+/// The launcher supplies its pinned state directory, never a caller-selected
+/// root. Publish one fresh view; the host stamps it from a separate reader.
+pub fn build_private(state: &Path, stage: &Path, mode: &str, mac: Option<&Path>) -> Result<Value> {
+    Sandbox::private(state, stage, mac)
+        .and_then(|guard| assemble(guard, stage, mode, mac))
+        .map_err(|_| anyhow::anyhow!("private fleet merge refused"))
+}
+
+fn assemble(guard: Sandbox, stage: &Path, mode: &str, mac: Option<&Path>) -> Result<Value> {
     let stage = guard.dir(stage)?;
     let peers = usage_profile::peers::keys()?;
     let hosts = match (mode, mac) {
@@ -211,16 +277,50 @@ pub(crate) fn build(stage: &Path, mode: &str, mac: Option<&Path>) -> Result<Valu
         "target exists"
     );
     let temp = guard.work(&stage)?;
-    let draft = match mac {
-        Some(source) => guard.copy_db(source, &temp)?,
-        None => usage_ledger::FleetDraft::copy(temp.path(), false, |_, _| Ok(()))?,
+    let (draft, snapshot) = match mac {
+        Some(source) if guard.is_private() => {
+            let (draft, snapshot) = guard.snapshot(source, &temp)?;
+            (draft, Some(snapshot))
+        }
+        Some(source) => (guard.copy_db(source, &temp)?, None),
+        None => (
+            usage_ledger::FleetDraft::copy(temp.path(), false, |_, _| Ok(()))?,
+            None,
+        ),
     };
-    let Some(response) = draft.merge(|tx| combine(tx, &guard, &stage, hosts, mac.is_none()))?
+    let Some(response) = draft.merge(|tx| {
+        if let Some(snapshot) = snapshot {
+            snapshot.verify(tx)?;
+        }
+        combine(tx, &guard, &stage, hosts, mac.is_none())
+    })?
     else {
         return Ok(json!({"overlap":true}));
     };
     guard.publish(temp, &stage, mode)?;
     Ok(response)
+}
+
+fn read_peer(file: File, private: bool) -> Result<Export> {
+    if private {
+        const LIMIT: u64 = 48 * 1024 * 1024;
+        let len = file.metadata()?.len();
+        ensure!((1..=LIMIT).contains(&len), "invalid export size");
+        let mut bytes = Vec::with_capacity(len as usize);
+        file.take(len + 1).read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() as u64 == len && bytes.is_ascii(),
+            "invalid export"
+        );
+        let mut input = serde_json::Deserializer::from_slice(&bytes);
+        let data = object(&mut input)?;
+        input.end()?;
+        return Ok(data);
+    }
+    let mut input = serde_json::Deserializer::from_reader(BufReader::new(file));
+    let data = object(&mut input)?;
+    input.end()?;
+    Ok(data)
 }
 
 fn combine(
@@ -239,6 +339,18 @@ fn combine(
     if remote_only {
         state.status = "complete".into();
     } else {
+        if guard.is_private() {
+            // Projection ranks repeated image receipts. Overlap, however,
+            // includes every trusted local call, even a losing occurrence.
+            let mut calls = tx.prepare(
+                "select distinct tool_call_id from ledger_image_events
+                 join ledger_generations using(generation_id)
+                 where status='trusted' and tool_call_id!=''",
+            )?;
+            for call in calls.query_map([], |row| row.get::<_, String>(0))? {
+                ids.image.insert(crate::wire::opaque(&call?));
+            }
+        }
         let local = Audio::read(tx)?;
         if let Some(local) = &local {
             local.check()?;
@@ -249,11 +361,8 @@ fn combine(
     // One host in memory at a time. A collision on the second also discards
     // the first host's inserts and the unpublished local backup.
     for host in hosts {
-        let mut data: Export = guard.read(&stage.join(format!("{host}.json")), |f| {
-            let mut input = serde_json::Deserializer::from_reader(BufReader::new(f));
-            let data = object(&mut input)?;
-            input.end()?;
-            Ok(data)
+        let mut data = guard.read(&stage.join(format!("{host}.json")), |f| {
+            read_peer(f, guard.is_private())
         })?;
         data.validate(false)?;
         if !ids.extend_disjoint(&data.tables) || !audio.include(data.audio.as_ref())? {
@@ -268,5 +377,11 @@ fn combine(
     }
     ensure!(expected == Totals::read(tx)?, "fleet accounting mismatch");
     audio.finish(tx)?;
+    if guard.is_private() && !remote_only {
+        tx.execute(
+            "insert or replace into ledger_meta values ('private_fleet_audio_v1','1')",
+            [],
+        )?;
+    }
     finish(tx, state, capture).map(Some)
 }

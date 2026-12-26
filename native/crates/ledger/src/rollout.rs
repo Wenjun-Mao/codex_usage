@@ -45,6 +45,65 @@ pub(crate) fn active(db: &Connection, catalog: &Catalog) -> Result<bool> {
     Ok(true)
 }
 
+#[derive(Debug)]
+struct CaptureInFlight;
+
+impl std::fmt::Display for CaptureInFlight {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("capture still in progress")
+    }
+}
+
+/// A capture commits in stages. Retry only an in-flight refusal, after the
+/// reader and pinned transaction have dropped, never an I/O or identity error.
+pub fn read_after_capture<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+    for delay in [250, 500, 1000, 2000, 4000] {
+        match attempt() {
+            Err(error) if error.is::<CaptureInFlight>() => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    attempt()
+}
+
+/// A live export must come from the adopted file, not just any readable copy.
+/// Validate the same evidence as collector startup without acquiring writer
+/// authority, creating a receipt or rehashing a multi-gigabyte recovery file.
+pub fn verify_managed_reader(db: &Connection, path: &Path) -> Result<()> {
+    crate::require_engine()?;
+    ensure!(
+        !db.is_autocommit() && db.is_readonly("main")?,
+        "expected a pinned read-only transaction"
+    );
+    let path = privacy::canonical(path, false)?;
+    let opened = Path::new(db.path().context("missing reader path")?);
+    ensure!(
+        path.file_name()
+            .is_some_and(|n| n == "usage-ledger.sqlite3")
+            && opened.canonicalize()? == path,
+        "live reader path changed"
+    );
+    let catalog = Catalog::read(db)?;
+    catalog.validate(db)?;
+    let (key, raw) = receipt::stored(db)?.context("missing native adoption")?;
+    ensure!(key == ACTIVE, "native adoption is pending");
+    Binding::parse(&raw)?.check(db, &path, false, false)?;
+    // The most recent *completed* receipt cannot certify data committed
+    // while the next capture is still running, even at the same revision.
+    let pending: bool = db.query_row(
+        "select coalesce((select completed_at is null or outcome='running'
+         from capture_runs order by run_id desc limit 1),0)",
+        [],
+        |row| row.get(0),
+    )?;
+    if pending {
+        return Err(anyhow::Error::msg(CaptureInFlight));
+    }
+    Ok(())
+}
+
 fn reserve(db: &Connection, path: &Path) -> Result<()> {
     // page_count includes committed WAL frames. Leave space for the live
     // file's checkpoint growth, the fence and ordinary SQLite journals too.

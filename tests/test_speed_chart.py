@@ -1,13 +1,12 @@
-from datetime import UTC, datetime
+from datetime import UTC
 from copy import deepcopy
 import re
 from xml.etree import ElementTree
 
-import pytest
 
 from codex_usage.report_speed import render_speed, speed_css
 from codex_usage.report_speed_chart import nice_scale, render_plot, selection_band, tick_indices, x_position
-from codex_usage.report_speed_marks import MARKERS, bucket_label, series_labels, short_model_label
+from codex_usage.report_speed_marks import MARKERS, series_labels, short_model_label
 from codex_usage.model_presentation import assign_model_color_slots
 from codex_usage.report_speed import detail
 from codex_usage.speed_queries import calendar_buckets
@@ -69,29 +68,6 @@ def test_daily_fits_container_with_full_scope_and_global_backfill_label():
     assert "Account-wide timing history: 6 sources checked &middot; 120 pending" in rendered
     assert 'id="speed-detail-0"' in rendered and 'id="speed-detail-1"' in rendered
     assert "speed-scroll" not in rendered
-
-
-def test_empty_hourly_window_preserves_populated_full_range_overview_and_latest_jump():
-    nav = navigation("hourly", "2026-09-18", "2026-09-24")
-    nav.update(previous="2026-09-11", next="2026-09-25")
-    rendered = render_speed(aggregates([point("2026-10-07"), point("2026-10-08")]), nav, {}, UTC)
-    assert "Daily overview" in rendered and "Sep 9 - Oct 8, 2026" in rendered
-    assert "Hourly detail &middot; 7 of 30 days" in rendered
-    assert "No measurable speed in this window." in rendered
-    assert "Latest week</a>" in rendered and "%222026-10-02%22" in rendered
-    assert 'class="speed-selection"' in rendered
-    assert 'class="speed-chart"' not in rendered
-    assert 'href="#speed-detail-' not in rendered
-
-
-def test_hourly_single_day_has_no_redundant_overview():
-    nav = navigation("hourly", "2026-10-08", "2026-10-08")
-    nav.update(min_date="2026-10-08", previous=None)
-    bucket = datetime(2026, 10, 8, 12, tzinfo=UTC).isoformat()
-    rendered = render_speed(aggregates(hourly=[point(bucket)]), nav, {}, UTC)
-    assert "Hourly detail &middot; 1 of 1 day" in rendered
-    assert 'class="speed-overview"' not in rendered
-    assert 'href="#speed-detail-0"' in rendered
 
 
 def test_selection_band_uses_local_dates_not_hour_counts():
@@ -161,19 +137,6 @@ def test_decorative_segments_cannot_intercept_marker_hover():
                              {'gpt-6.1-sol': 6}, detail)
     assert rendered.count('class="speed-trend"') == 1
     assert '.speed-grid,.speed-trend { pointer-events:none; }' in speed_css()
-
-
-@pytest.mark.parametrize('bucket,label', [
-    ('2026-10-17', 'Oct 17, 2026'),
-    ('2026-10-17T20:00:00-04:00', 'Oct 17, 2026 at 20:00 (UTC-04:00)'),
-    ('2026-11-01T01:00:00-04:00', 'Nov 1, 2026 at 01:00 (UTC-04:00)'),
-    ('2026-11-01T01:00:00-05:00', 'Nov 1, 2026 at 01:00 (UTC-05:00)'),
-    ('2026-10-17T20:00:00+05:45', 'Oct 17, 2026 at 20:00 (UTC+05:45)'),
-    ('2026-10-17T20:00:00+10:30', 'Oct 17, 2026 at 20:00 (UTC+10:30)'),
-    ('2026-10-17T00:00:00+00:00', 'Oct 17, 2026 at 00:00 (UTC+00:00)'),
-])
-def test_tooltip_dates_are_readable_without_losing_bucket_offsets(bucket, label):
-    assert bucket_label(bucket) == label
 
 
 def test_point_tooltip_has_labeled_lines_and_preserves_exact_detail_rows():

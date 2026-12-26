@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
+pub(crate) mod opening;
+
 // Serde also accepts positional struct arrays. Only event tuples are
 // positional; a sixth array slot must not become a second audio wire format.
 pub(crate) fn object<'de, D, T>(input: D) -> Result<T, D::Error>
@@ -139,7 +141,7 @@ pub(crate) struct Export {
     pub capture: Option<(String, String)>,
     #[serde(deserialize_with = "object")]
     pub image: ImageState,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "opening::peer_tables")]
     pub tables: Tables,
     #[serde(
         default,
@@ -273,4 +275,10 @@ pub(crate) struct Tables {
     pub speed_identity: Vec<SpeedIdentity>,
     pub speed_recovery: Vec<Recovery>,
     pub transition: Vec<Transition>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "opening::present"
+    )]
+    pub opening_gap_generations_v1: Vec<i64>,
 }

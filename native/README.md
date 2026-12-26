@@ -76,8 +76,15 @@ There is no need to reinitialize it.
 | `codex-usage-agent` | API 1, parent and lifecycle handling, settings, scheduled and manual capture, reports and navigation, CSV, storage jobs, legacy import and companion requests |
 | `codex-usage` | Standalone analysis, grouped summaries, task and transition inspection, storage reports and script-free HTML export |
 | `codex-usage-maintain` | Private profile initialization, preflight and explicit migration, snapshot creation and verification, integrity and passive checkpoint |
-| `codex-usage-review` | Private report, history, status and snapshot requests over bounded local process input |
+| `codex-usage-review` | Offline sandbox report, history, status and snapshot requests over bounded local process input |
 | `codex-usage-fleet` | Offline fleet export, validation and combination; network transport remains with the host |
+
+Two additional tools require explicit features: `codex-usage-private`
+is the private service's snapshot, merge and report worker;
+`codex-usage-export` is a read-only managed-account exporter. Neither is
+a general-purpose collector, a default binary or an extension dependency.
+See [private host integration](private-host/README.md) and
+[ADR 0078](../docs/adr/0078-private-rust-and-test-handoff.md).
 
 The Cargo workspace separates admission and persistence (`profile`,
 `ledger`, `legacy`), ingestion (`ingest`, `probe`, `signals`), reporting
@@ -118,5 +125,5 @@ cargo test --frozen --workspace
 
 The [qualification guide](qualification/release.md) distinguishes the
 isolated workspace, production-only tests and packaged editor proofs.
-Only the matching agent ships. Neither the other four binaries nor the
-Python oracle is included in a production extension.
+Only the matching agent ships. Neither the other binaries nor the Python
+oracle is included in a production extension.

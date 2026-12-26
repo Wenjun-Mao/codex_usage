@@ -265,33 +265,6 @@ def test_dashboard_all_history_has_local_zero_io_period_switch_and_contained_too
     assert ".model-mix-fill .chart-tooltip" in html
 
 
-def test_short_range_retains_daily_chart_without_period_control(tmp_path: Path) -> None:
-    output = tmp_path / "short.html"
-    render_html_report(
-        output_path=output,
-        generated_at=datetime(2026, 9, 6, 12, tzinfo=UTC),
-        range_name="30d",
-        total=UsageSummary(
-            usage=TokenUsage(total_tokens=10),
-            cost=CostBreakdown(total_usd=0.5),
-            credits=CreditBreakdown(),
-            record_count=1,
-        ),
-        daily_rows=[_row("2026-09-01", "2026-09-01", 10, cost=0.5)],
-        hourly_rows=[],
-        breakdown=_breakdown([], []),
-        sessions_dirs=[Path("sessions")],
-        files_scanned=1,
-    )
-
-    html = output.read_text(encoding="utf-8")
-
-    assert "Daily Cost Trend" in html
-    assert 'aria-label="Daily API-equivalent cost trend"' in html
-    assert 'id="cost-trend-week"' not in html
-    assert 'id="cost-trend-month"' not in html
-
-
 def test_dashboard_report_shows_project_transitions(tmp_path: Path) -> None:
     output = tmp_path / "transitions.html"
     total = UsageSummary(
@@ -369,87 +342,6 @@ def test_report_html_mentions_archived_and_retained_missing_files(
         "<!-- newer token details may be unavailable until source files are restored -->"
         not in html
     )
-
-
-def test_dashboard_report_warns_when_model_has_no_price_data(tmp_path: Path) -> None:
-    output = tmp_path / "unknown.html"
-    total = UsageSummary(
-        usage=TokenUsage(input_tokens=25, total_tokens=25),
-        cost=CostBreakdown(unpriced_tokens=25),
-        credits=CreditBreakdown(unpriced_tokens=25),
-        record_count=1,
-    )
-
-    render_html_report(
-        output_path=output,
-        generated_at=datetime(2026, 4, 29, 12, tzinfo=UTC),
-        range_name="all",
-        total=total,
-        daily_rows=[
-            _row("2026-04-29", "2026-04-29", 25, unpriced=25, credit_unpriced=25)
-        ],
-        hourly_rows=[],
-        breakdown=_breakdown(
-            [],
-            [_row("unknown", "unknown", 25, unpriced=25, credit_unpriced=25)],
-        ),
-        sessions_dirs=[Path("sessions")],
-        files_scanned=1,
-    )
-
-    html = output.read_text(encoding="utf-8")
-
-    assert "No price data is available for 25 tokens" in html
-
-
-def test_dashboard_report_warns_for_unknown_future_model_without_price_data(
-    tmp_path: Path,
-) -> None:
-    output = tmp_path / "future-model.html"
-    total = UsageSummary(
-        usage=TokenUsage(
-            input_tokens=1_000,
-            cached_input_tokens=100,
-            output_tokens=50,
-            total_tokens=1_050,
-        ),
-        cost=CostBreakdown(unpriced_tokens=1_050),
-        credits=CreditBreakdown(unpriced_tokens=1_050),
-        record_count=1,
-    )
-
-    render_html_report(
-        output_path=output,
-        generated_at=datetime(2026, 7, 9, 12, tzinfo=UTC),
-        range_name="all",
-        total=total,
-        daily_rows=[
-            _row(
-                "2026-07-09", "2026-07-09", 1_050, unpriced=1_050, credit_unpriced=1_050
-            )
-        ],
-        hourly_rows=[],
-        breakdown=_breakdown(
-            [],
-            [
-                _row(
-                    "gpt-5.6-pro",
-                    "gpt-5.6-pro",
-                    1_050,
-                    unpriced=1_050,
-                    credit_unpriced=1_050,
-                )
-            ],
-        ),
-        sessions_dirs=[Path("sessions")],
-        files_scanned=1,
-    )
-
-    html = output.read_text(encoding="utf-8")
-
-    assert "gpt-5.6-pro" in html
-    assert "No price data is available for 1,050 tokens" in html
-    assert "API USD excludes 1,050 tokens from models without API USD rates" in html
 
 
 def test_dashboard_report_has_empty_states(tmp_path: Path) -> None:

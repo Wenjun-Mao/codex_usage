@@ -104,6 +104,17 @@ fn copy(reader: &Connection, destination: &Path) -> Result<()> {
 }
 
 pub fn backup(source: &Path, home: &Path, prior: Option<&Value>) -> Result<Value> {
+    backup_checked(source, home, prior, |_| Ok(None))
+}
+
+/// The private host binds audio and independent recovery evidence to the revision.
+/// Standalone review profiles retain their original three-field signature.
+pub(super) fn backup_checked(
+    source: &Path,
+    home: &Path,
+    prior: Option<&Value>,
+    stamp: impl Fn(&Connection) -> Result<Option<[String; 2]>>,
+) -> Result<Value> {
     let id = identity(source)?;
     let reader = usage_ledger::open_reader(source)?;
     let tx = reader.unchecked_transaction()?;
@@ -111,7 +122,13 @@ pub fn backup(source: &Path, home: &Path, prior: Option<&Value>) -> Result<Value
     // Check the open SQLite handle as well as the name. Path-only checks
     // cannot detect a temporary replacement between the two stat calls.
     let opened = usage_ledger::file_identity(&tx)?;
-    let signature = json!([id.0, id.1, revision]);
+    let mut signature = json!([id.0, id.1, revision]);
+    if let Some(stamps) = stamp(&tx)? {
+        signature
+            .as_array_mut()
+            .unwrap()
+            .extend(stamps.map(Value::String));
+    }
     let mut result = capture(&tx)?;
     ensure!(identity(source)? == id, "source changed while opening");
     if Some(&signature) == prior {

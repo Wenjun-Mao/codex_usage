@@ -1,5 +1,15 @@
 //! One-shot, offline private dashboard worker.
 mod paths;
+#[cfg(all(
+    feature = "private-dashboard",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod private;
+#[cfg(all(
+    feature = "private-dashboard",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub use private::run_private;
 mod protocol;
 mod snapshot;
 #[cfg(test)]
@@ -89,12 +99,12 @@ fn dispatch(
         Operation::Query { path } => {
             let route = Route::parse(&path, home.combined)?;
             let db = sandbox.database(&home)?;
-            serve(&db, route, now).or_else(expired)
+            serve(&db, route, now, &Value::Null).or_else(expired)
         }
     }
 }
 
-fn serve(db: &Path, route: Route, now: DateTime<Utc>) -> Result<Value> {
+fn serve(db: &Path, route: Route, now: DateTime<Utc>, project_group: &Value) -> Result<Value> {
     // A retained copy can predate dashboard tracking. Validate/repair its
     // ledger triggers before pinning evidence, never on the backup source.
     if matches!(route, Route::Report(_) | Route::Shared(_)) {
@@ -106,7 +116,8 @@ fn serve(db: &Path, route: Route, now: DateTime<Utc>) -> Result<Value> {
         Route::Projects => inspect(db, true, now),
         Route::Report(q) => Dashboard::default().web_report(
             db,
-            &json!({"timezone":"America/Toronto","theme":"auto","auto_project_transitions":true}),
+            &json!({"timezone":"America/Toronto","theme":"auto","auto_project_transitions":true,
+                    "project_group":project_group}),
             &q,
             now,
         ),

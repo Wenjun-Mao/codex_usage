@@ -1,5 +1,18 @@
 # Private review worker
 
+## Managed private service
+
+The opt-in `codex-usage-private` binary uses the same Rust reporting
+libraries but a different entry point. It accepts no argv options.
+Its owner-only installation fixes the source ledger, worker identity
+and peer keys. A live backup requires active adoption; serving and
+merging operate on detached generations. See the
+[host contract and tests](../../private-host/README.md).
+
+## Offline review
+
+The following applies only to `codex-usage-review`.
+
 The parent executable forwards its complete argv to `usage_web::run`. Arguments
 after argv[0] are the absolute review state directory and, for a backup, the
 absolute source database. Each invocation reads a single JSON request from

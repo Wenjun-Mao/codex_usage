@@ -2,6 +2,7 @@
 //! nested object through a seemingly harmless scalar field.
 use crate::wire::*;
 use anyhow::{Context as _, Result, ensure};
+use chrono::{DateTime, Datelike};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -10,6 +11,31 @@ fn stamp(s: &str) -> bool {
     chrono::DateTime::parse_from_rfc3339(s).is_ok()
         || chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
         || chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+}
+
+// Unlike metadata stamps, event text is read as RFC3339 after SQL has
+// already filtered on timestamp_us. Both must select the same instant.
+fn event_micros(s: &str) -> Option<i64> {
+    // Chrono silently ignores fractional digits past nanoseconds. Bound
+    // YYYY-MM-DDTHH:MM:SS.fffffffff followed by Z or a numeric offset.
+    let max_len = if s.ends_with(['Z', 'z']) { 30 } else { 35 };
+    if s.len() > max_len || !s.is_ascii() || !matches!(s.as_bytes().get(10), Some(b'T' | b't')) {
+        return None;
+    }
+    let at = DateTime::parse_from_rfc3339(s).ok()?.to_utc();
+    // Match probe::event_time, including truncation before the epoch.
+    if !(1..=9999).contains(&at.year()) || at.timestamp_subsec_nanos() >= 1_000_000_000 {
+        return None;
+    }
+    Some(at.timestamp_micros())
+}
+
+fn image_stamp(s: &str, micros: i64) -> bool {
+    event_micros(s).is_some_and(|exact| {
+        // Migrated operations can be exact; signals::images and the Python
+        // writer use a binary64 seconds round trip. Never use a tolerance.
+        micros == exact || micros == ((exact as f64 / 1e6) * 1e6) as i64
+    })
 }
 
 fn safe(s: &str) -> bool {
@@ -171,7 +197,7 @@ fn images(t: &mut Tables, exporting: bool) -> Result<()> {
     for r in &mut t.image {
         ensure!(
             digest(&r.1)
-                && stamp(&r.2)
+                && image_stamp(&r.2, r.3)
                 && digest(&r.4)
                 && id(&r.5)
                 && role(&r.6)
@@ -192,8 +218,15 @@ fn images(t: &mut Tables, exporting: bool) -> Result<()> {
                 exporting,
             )?);
         }
+        // Older local rows can explicitly lack counters. Keep the image
+        // without inventing zeros. The incoming wire still requires an object.
+        let fields = if exporting && (r.20.is_empty() || r.20.trim() == "null") {
+            Object(Default::default())
+        } else {
+            serde_json::from_str(&r.20)?
+        };
         let usage = pick(
-            serde_json::from_str(&r.20)?,
+            fields,
             &[
                 "text_input_tokens",
                 "cached_text_input_tokens",
@@ -289,7 +322,7 @@ impl Export {
         for r in &t.usage {
             ensure!(
                 trusted.contains(&r.0)
-                    && stamp(&r.2)
+                    && event_micros(&r.2) == Some(r.3)
                     && digest(&r.4)
                     && id(&r.5)
                     && id(&r.8)

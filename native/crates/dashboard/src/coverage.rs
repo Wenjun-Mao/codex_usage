@@ -1,5 +1,5 @@
 use anyhow::Result;
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat};
 use regex::Regex;
 use rusqlite::Connection;
 use serde_json::Value;
@@ -224,6 +224,30 @@ pub fn projects(db: &Connection, s: &Selection, status: &Value) -> Result<String
     ))
 }
 
+fn move_time(at: DateTime<FixedOffset>) -> String {
+    // Match the transition ledger's ISO display, including trailing microseconds.
+    let nanos = at.timestamp_subsec_nanos();
+    let precision = if nanos == 0 || !nanos.is_multiple_of(1000) {
+        SecondsFormat::AutoSi
+    } else {
+        SecondsFormat::Micros
+    };
+    at.to_rfc3339_opts(precision, false)
+}
+
+#[test]
+fn move_times_preserve_fraction_precision_and_offset() {
+    for (input, expected) in [
+        ("12:00:00Z", "12:00:00+00:00"),
+        ("12:00:00.943Z", "12:00:00.943000+00:00"),
+        ("12:00:00.123456-05:00", "12:00:00.123456-05:00"),
+        ("12:00:00.123456789Z", "12:00:00.123456789+00:00"),
+    ] {
+        let at = DateTime::parse_from_rfc3339(&format!("2026-07-20T{input}")).unwrap();
+        assert_eq!(move_time(at), format!("2026-07-20T{expected}"));
+    }
+}
+
 pub fn moves(db: &Connection, s: &Selection) -> Result<String> {
     if !s.transitions {
         return Ok(String::new());
@@ -240,7 +264,7 @@ pub fn moves(db: &Connection, s: &Selection) -> Result<String> {
             "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{}</td></tr>",
             escape(row.get_ref(0)?.as_str()?),
             escape(row.get_ref(1)?.as_str()?),
-            at.to_rfc3339(),
+            move_time(at),
             row.get::<_, i64>(3)?
         )
         .unwrap();

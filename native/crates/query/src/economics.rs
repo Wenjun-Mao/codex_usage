@@ -30,15 +30,15 @@ pub struct Economics {
     pub metrics: Metrics,
 }
 
-// Python's sum uses compensation for the list of priced responses and
-// completed turns. Inside a turn, costs accumulate with plain addition.
+/// Ordered compensated sum for lists of priced responses, completed turns
+/// and daily subtotals. Within a single turn we still use plain addition.
 #[derive(Default, Debug)]
-struct Sum {
+pub struct CostSum {
     sum: f64,
     compensation: f64,
 }
-impl Sum {
-    fn add(&mut self, n: f64) {
+impl CostSum {
+    pub fn add(&mut self, n: f64) {
         let t = self.sum + n;
         self.compensation += if self.sum.abs() >= n.abs() {
             (self.sum - t) + n
@@ -47,7 +47,7 @@ impl Sum {
         };
         self.sum = t;
     }
-    fn total(&self) -> f64 {
+    pub fn total(&self) -> f64 {
         self.sum + self.compensation
     }
 }
@@ -56,7 +56,7 @@ impl Sum {
 pub(crate) struct Turns {
     index: Map<(usize, usize, usize), usize>,
     costs: Vec<Option<f64>>,
-    responses: Sum,
+    responses: CostSum,
     metrics: Metrics,
 }
 impl Turns {
@@ -88,7 +88,7 @@ impl Turns {
         let mut m = self.metrics;
         m.turn_count = self.costs.len();
         let mut priced: Vec<_> = self.costs.into_iter().flatten().collect();
-        let mut sum = Sum::default();
+        let mut sum = CostSum::default();
         for &v in &priced {
             sum.add(v);
         }

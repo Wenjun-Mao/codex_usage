@@ -1,5 +1,6 @@
-//! Offline inputs only. Do not even let SQLite create SHM files beside an
-//! input: take a private copy of the quiescent database and any WAL first.
+//! Offline inputs are quiescent; copy them before opening SQLite. Private
+//! dashboard snapshots may have readers, so they use SQLite online backup.
+mod snapshot;
 use anyhow::{Context, Result, ensure};
 use std::{
     ffi::CString,
@@ -13,7 +14,36 @@ use std::{
 };
 use tempfile::TempDir;
 
-pub(crate) struct Sandbox(PathBuf);
+pub(crate) struct Sandbox {
+    root: PathBuf,
+    private: Option<PrivateStage>,
+}
+
+struct PrivateStage {
+    state_id: (u64, u64),
+    path: PathBuf,
+    stage_id: (u64, u64),
+}
+
+fn directory_id(path: &Path) -> Result<(u64, u64)> {
+    let meta = inspect(path, true)?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+fn generation(state: &Path, path: &Path, prefix: &str) -> Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("missing generation")?;
+    // Compare OS strings: Path equality ignores "." and repeated separators.
+    ensure!(
+        name.strip_prefix(prefix).is_some_and(|id| {
+            id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }) && path.as_os_str() == state.join(name).as_os_str(),
+        "invalid generation"
+    );
+    Ok(())
+}
 
 fn absolute(path: &Path) -> Result<PathBuf> {
     ensure!(
@@ -60,9 +90,16 @@ fn stamp(m: &Metadata) -> [i128; 6] {
 }
 
 impl Sandbox {
+    fn offline(root: PathBuf) -> Self {
+        Self {
+            root,
+            private: None,
+        }
+    }
+
     pub(crate) fn get() -> Result<Self> {
         if let Some(profile) = usage_profile::Sandbox::explicit()? {
-            return Ok(Self(profile.root().to_owned()));
+            return Ok(Self::offline(profile.root().to_owned()));
         }
         let root = absolute(Path::new(
             &std::env::var_os("CODEX_USAGE_NATIVE_SANDBOX").context("sandbox required")?,
@@ -104,18 +141,60 @@ impl Sandbox {
             inspect(&root, true)?.mode() & 0o077 == 0,
             "private root required"
         );
-        Ok(Self(root))
+        Ok(Self::offline(root))
+    }
+
+    /// The host pins state independently of the caller's stage arguments.
+    /// Never infer this authority from a path supplied to the offline command.
+    pub(crate) fn private(state: &Path, stage: &Path, mac: Option<&Path>) -> Result<Self> {
+        ensure!(
+            state.is_absolute()
+                && state.parent().is_some()
+                && state.canonicalize()?.as_os_str() == state.as_os_str()
+                && inspect(state, true)?.mode() & 0o7777 == 0o700,
+            "expected private canonical state"
+        );
+        generation(state, stage, "fleet-")?;
+        let guard = Self {
+            root: state.to_owned(),
+            private: Some(PrivateStage {
+                state_id: directory_id(state)?,
+                path: stage.to_owned(),
+                stage_id: directory_id(stage)?,
+            }),
+        };
+        if let Some(source) = mac {
+            let snapshot = source.ancestors().nth(2).context("missing snapshot")?;
+            generation(state, snapshot, "snapshot-")?;
+            ensure!(
+                source.as_os_str() == snapshot.join(crate::LEDGER).as_os_str(),
+                "invalid snapshot database"
+            );
+        }
+        Ok(guard)
+    }
+
+    pub(crate) fn is_private(&self) -> bool {
+        self.private.is_some()
     }
 
     pub(crate) fn default_db(&self) -> PathBuf {
-        self.0.join(".codex").join(crate::LEDGER)
+        self.root.join(".codex").join(crate::LEDGER)
     }
 
     pub(crate) fn dir(&self, path: &Path) -> Result<PathBuf> {
         let path = absolute(path)?;
-        let mut current = self.0.clone();
-        inspect(&current, true)?;
-        for part in path.strip_prefix(&self.0)?.components() {
+        let mut current = self.root.clone();
+        let meta = inspect(&current, true)?;
+        if let Some(pin) = &self.private {
+            ensure!(
+                meta.mode() & 0o7777 == 0o700
+                    && (meta.dev(), meta.ino()) == pin.state_id
+                    && directory_id(&pin.path)? == pin.stage_id,
+                "private stage changed"
+            );
+        }
+        for part in path.strip_prefix(&self.root)?.components() {
             current.push(part);
             inspect(&current, true)?;
         }
@@ -133,7 +212,7 @@ impl Sandbox {
     }
 
     pub(crate) fn scratch(&self) -> Result<TempDir> {
-        self.work(&self.0)
+        self.work(&self.root)
     }
 
     fn file(&self, path: &Path) -> Result<PathBuf> {
@@ -144,6 +223,12 @@ impl Sandbox {
     pub(crate) fn read<T>(&self, path: &Path, f: impl FnOnce(File) -> Result<T>) -> Result<T> {
         let path = self.file(path)?;
         let before = stamp(&inspect(&path, false)?);
+        if self.is_private() {
+            ensure!(
+                path.canonicalize()?.as_os_str() == path.as_os_str(),
+                "noncanonical input"
+            );
+        }
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -247,7 +332,7 @@ mod tests {
     fn publication_never_replaces_an_empty_directory() -> Result<()> {
         let root = tempfile::tempdir()?;
         let stage = root.path().canonicalize()?;
-        let sandbox = Sandbox(stage.clone());
+        let sandbox = Sandbox::offline(stage.clone());
         let candidate = || -> Result<TempDir> {
             let temp = sandbox.work(&stage)?;
             let db = temp.path().join(crate::LEDGER);

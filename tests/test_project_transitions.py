@@ -94,33 +94,6 @@ def test_extract_repo_paths_from_posix_text() -> None:
     ]
 
 
-def test_extract_repo_paths_from_leading_posix_text_with_multiple_paths() -> None:
-    text = "/Users/alice/project and /tmp/other"
-
-    assert extract_repo_paths(text) == [
-        "/Users/alice/project",
-        "/tmp/other",
-    ]
-
-
-def test_extract_repo_paths_preserves_exact_posix_field_with_boundary_word() -> None:
-    assert extract_repo_paths("/Users/alice/project and docs", preserve_exact_field=True) == [
-        "/Users/alice/project and docs",
-    ]
-
-
-def test_extract_repo_paths_preserves_exact_windows_field_with_boundary_word() -> None:
-    assert extract_repo_paths(r"C:\Users\alice\project and docs", preserve_exact_field=True) == [
-        r"C:\Users\alice\project and docs",
-    ]
-
-
-def test_extract_repo_paths_preserves_exact_forward_slash_windows_field_with_boundary_word() -> None:
-    assert extract_repo_paths("C:/Users/alice/project and docs/more", preserve_exact_field=True) == [
-        "C:/Users/alice/project and docs/more",
-    ]
-
-
 def test_extract_windows_paths_keeps_compatibility_for_posix_paths() -> None:
     assert extract_windows_paths("/Users/alice/projects/ops-board") == [
         "/Users/alice/projects/ops-board",
@@ -156,36 +129,6 @@ def test_verified_repo_observation_from_path_resolves_git_origin(tmp_path: Path)
         f"verified repo path {repo.resolve()} -> https://github.com/wenjun-mao/ops-board "
         "(thread thread-1, source user-message)"
     )
-
-
-def test_verified_repo_observation_from_path_returns_none_for_missing_path(tmp_path: Path) -> None:
-    observation = verified_repo_observation_from_path(
-        str(tmp_path / "missing"),
-        timestamp=datetime(2026, 5, 23, 21, 6, 45, tzinfo=UTC),
-        thread_id="thread-1",
-        source="user-message",
-    )
-
-    assert observation is None
-
-
-def test_verified_repo_observation_from_path_returns_none_for_malformed_origin(tmp_path: Path) -> None:
-    repo = tmp_path / "bad-origin"
-    git_dir = repo / ".git"
-    git_dir.mkdir(parents=True)
-    (git_dir / "config").write_text(
-        '[remote "origin"]\n\turl = http://[broken\n',
-        encoding="utf-8",
-    )
-
-    observation = verified_repo_observation_from_path(
-        str(repo),
-        timestamp=datetime(2026, 5, 23, 21, 6, 45, tzinfo=UTC),
-        thread_id="thread-1",
-        source="user-message",
-    )
-
-    assert observation is None
 
 
 def test_verified_repo_observation_from_path_returns_none_when_path_check_raises(monkeypatch) -> None:

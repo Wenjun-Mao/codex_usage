@@ -6,6 +6,9 @@ use serde::Serialize;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::collections::BTreeSet;
 
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod opening_tests;
+
 const TRUSTED: &str = " join ledger_generations g using(generation_id) where g.status='trusted'";
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -93,6 +96,22 @@ fn aliases(raw: &str) -> Result<String> {
     )
 }
 
+// Match account::status::coverage without transferring parser state or errors.
+fn opening_gaps(db: &Connection) -> Result<Vec<i64>> {
+    let mut stmt = db.prepare(
+        "select g.generation_id from ledger_generations g
+         join ledger_sources s using(source_id)
+         left join parser_checkpoints p on p.file_key=s.source_key
+         where g.status='trusted' and (s.stale_reason=?1 or
+           case when json_valid(p.state_json)
+             then json_type(p.state_json,'$.history_gap_ordinal')='integer' end)
+         order by g.generation_id limit ?2",
+    )?;
+    let limit = i64::try_from(opening::LIMIT + 1)?;
+    let rows = stmt.query_map((opening::REASON, limit), |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(crate) fn export(db: &Connection) -> Result<Export> {
     let mut tables=Tables{
         source:Source::select(db,"select source_id,storage_state,size_bytes,last_seen_at,is_missing,is_stale
@@ -121,7 +140,9 @@ pub(crate) fn export(db: &Connection) -> Result<Export> {
             latest_us from speed_recovery{TRUSTED}"))?,
         transition:Transition::select(db,"select owner_task_id,source_key,source_label,target_key,target_label,
             effective_from,confidence,task_ids_json from ledger_transitions")?,
+        opening_gap_generations_v1: opening_gaps(db)?,
     };
+    tables.check_openings()?;
     for row in &mut tables.project {
         row.1 = project_key(&row.1);
         row.2 = label(&row.2);

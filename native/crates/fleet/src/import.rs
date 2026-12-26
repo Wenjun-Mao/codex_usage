@@ -75,6 +75,17 @@ pub(crate) fn import(
             .execute(params![sources.get(source)?,status,if status=="trusted"{1}else{2},size,count,at,end])?;
         generations.assign(id, db.last_insert_rowid())?;
     }
+    // Only the classification belongs in a report snapshot. Keep the peer's
+    // stale/missing flags and never manufacture a resumable checkpoint.
+    for id in t.opening_gap_generations_v1 {
+        let changed = db
+            .prepare_cached(
+                "update ledger_sources set stale_reason=?1 where source_id=(
+             select source_id from ledger_generations where generation_id=?2 and status='trusted')",
+            )?
+            .execute(params![opening::REASON, generations.get(id)?])?;
+        ensure!(changed == 1, "unbound opening gap");
+    }
     let mut unique = HashSet::new();
     for Project(id, key, name, keys, repo) in t.project {
         let key = mapped(key);

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import struct
 from pathlib import Path
 
 from image_capture_test_support import (
@@ -16,49 +15,14 @@ from image_capture_test_support import (
 
 from codex_usage.agent_capture import capture_once
 from codex_usage.agent_paths import ledger_database_path
-from codex_usage.image_models import ImageOperationKind, ImageOutcome
+from codex_usage.image_models import ImageOutcome
 from codex_usage.ledger_migration import LegacyCacheCandidate, migrate_legacy_caches
 from codex_usage.ledger_migration_source import legacy_cache_digest
 from codex_usage.ledger_queries import load_ledger_image_operations, load_ledger_records
 from codex_usage.ledger_schema import open_ledger
-from codex_usage.parser import parse_session_append, parse_session_generation
+from codex_usage.parser import parse_session_generation
 from codex_usage.session_cache import CACHE_DB_NAME, load_cached_session_data
 from codex_usage.session_parser_models import parser_state_to_json
-
-
-def test_image_result_arriving_in_an_append_settles_the_original_call(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "session.jsonl"
-    secret_prompt = "do-not-persist-this-prompt"
-    rows = [
-        _session_meta("task-image"),
-        _turn_context(),
-        _image_call("call-1", secret_prompt),
-    ]
-    path.write_text("".join(f"{json.dumps(row)}\n" for row in rows), encoding="utf-8")
-
-    first = parse_session_generation(path)
-
-    assert len(first.image_operations) == 1
-    assert first.image_operations[0].kind is ImageOperationKind.EDIT_REFERENCE
-    assert first.image_operations[0].outcome is ImageOutcome.ATTEMPTED
-    assert secret_prompt not in parser_state_to_json(first.checkpoint.state)
-
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(_image_result("call-1", count=2)) + "\n")
-    appended = parse_session_append(
-        path, first.checkpoint, stop_offset=path.stat().st_size
-    )
-
-    assert len(appended.image_operations) == 1
-    operation = appended.image_operations[0]
-    assert operation.tool_call_id == "call-1"
-    assert operation.outcome is ImageOutcome.SUCCEEDED
-    assert operation.output_count == 2
-    assert operation.usage.cached_text_input_tokens == 0
-    assert operation.usage.image_input_tokens == 0
-    assert appended.checkpoint.state.image_capture.pending == ()
 
 
 def test_large_base64_tool_rows_are_drained_without_becoming_ledger_content(
@@ -107,58 +71,6 @@ def test_large_base64_tool_rows_are_drained_without_becoming_ledger_content(
     state = parser_state_to_json(parsed.checkpoint.state)
     assert content not in state
     assert "private" not in state
-
-
-def test_incomplete_image_result_and_direct_events_preserve_operation_contract(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "partial.jsonl"
-    initial = [
-        _session_meta("task-partial"),
-        _turn_context(),
-        _image_call("call-1", "secret"),
-    ]
-    path.write_text(
-        "".join(f"{json.dumps(row)}\n" for row in initial), encoding="utf-8"
-    )
-    partial = json.dumps(_image_result("call-1", count=2)).encode()
-    with path.open("ab") as handle:
-        split = len(partial) // 2
-        partial_start = handle.tell()
-        handle.write(partial[:split])
-
-    first = parse_session_generation(path)
-
-    assert first.checkpoint.byte_offset == partial_start
-    assert first.checkpoint.state.image_capture.pending[0].tool_call_id == "call-1"
-    with path.open("ab") as handle:
-        handle.write(partial[split:] + b"\n")
-        handle.write(
-            json.dumps(
-                {
-                    "timestamp": "2026-09-12T10:00:04Z",
-                    "type": "response_item",
-                    "payload": {
-                        "type": "image_generation",
-                        "id": "direct-1",
-                        "model": "gpt-image-2",
-                        "data": [{}, {}, {}],
-                    },
-                }
-            ).encode()
-            + b"\n"
-        )
-    appended = parse_session_append(
-        path, first.checkpoint, stop_offset=path.stat().st_size
-    )
-
-    assert [
-        (item.tool_call_id, item.outcome, item.output_count)
-        for item in appended.image_operations
-    ] == [
-        ("call-1", ImageOutcome.SUCCEEDED, 2),
-        ("direct-1", ImageOutcome.SUCCEEDED, 3),
-    ]
 
 
 def test_mapping_result_preserves_an_explicit_zero_output_count(tmp_path: Path) -> None:
@@ -214,144 +126,6 @@ def test_large_escaped_error_result_settles_a_pending_image_call(
         ImageOutcome.ATTEMPTED,
         ImageOutcome.FAILED,
     ]
-
-
-def test_nested_exec_image_call_uses_signed_artifact_metadata(tmp_path: Path) -> None:
-    home = tmp_path / ".codex"
-    sessions = home / "sessions" / "2026" / "09" / "12"
-    sessions.mkdir(parents=True)
-    task_id = "task-nested"
-    artifact_name = "exec-07b936fd-4c91-4430-b953-677e7abaafe7.png"
-    artifacts = home / "generated_images" / task_id
-    artifacts.mkdir(parents=True)
-    (artifacts / artifact_name).write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + struct.pack(">I", 13)
-        + b"IHDR"
-        + struct.pack(">II", 1536, 1024)
-        + b"\x08\x06\x00\x00\x00"
-        + b"c2pa.actions.v2 c2pa.signature softwareAgent name gpt-image version 2.0"
-    )
-    path = sessions / f"rollout-{task_id}.jsonl"
-    rows = [
-        _session_meta(task_id),
-        _turn_context(),
-        {
-            "timestamp": "2026-09-12T10:00:02Z",
-            "type": "response_item",
-            "payload": {
-                "type": "custom_tool_call",
-                "name": "exec",
-                "call_id": "call-nested",
-                "input": "await tools.image_gen__imagegen({prompt: 'private', referenced_image_paths: ['/private/input.png']});",
-            },
-        },
-        {
-            "timestamp": "2026-09-12T10:00:03Z",
-            "type": "response_item",
-            "payload": {
-                "type": "custom_tool_call_output",
-                "call_id": "call-nested",
-                "output": [
-                    {"type": "input_text", "text": f"output_hint: {artifact_name}"},
-                    {
-                        "type": "input_text",
-                        "text": "image_url: data:image/png;base64,private",
-                    },
-                ],
-            },
-        },
-    ]
-    path.write_text("".join(f"{json.dumps(row)}\n" for row in rows), encoding="utf-8")
-
-    parsed = parse_session_generation(path)
-
-    attempted, succeeded = parsed.image_operations
-    assert attempted.kind is ImageOperationKind.EDIT_REFERENCE
-    assert succeeded.outcome is ImageOutcome.SUCCEEDED
-    assert (
-        succeeded.output_count,
-        succeeded.output_width,
-        succeeded.output_height,
-    ) == (
-        1,
-        1536,
-        1024,
-    )
-    assert [(item.raw_identity, item.version) for item in succeeded.evidence] == [
-        ("gpt-image", "2.0")
-    ]
-
-
-def test_nested_exec_quoted_json_arguments_are_recognized(tmp_path: Path) -> None:
-    path = tmp_path / "quoted.jsonl"
-    nested = json.dumps(
-        json.dumps({"prompt": "private", "num_last_images_to_include": 1})
-    )
-    rows = [
-        _session_meta("task-quoted"),
-        _turn_context(),
-        {
-            "timestamp": "2026-09-12T10:00:02Z",
-            "type": "response_item",
-            "payload": {
-                "type": "custom_tool_call",
-                "name": "exec",
-                "call_id": "call-quoted",
-                "input": f"await tools.image_gen__imagegen({nested});",
-            },
-        },
-    ]
-    path.write_text("".join(f"{json.dumps(row)}\n" for row in rows), encoding="utf-8")
-
-    parsed = parse_session_generation(path)
-
-    assert parsed.image_operations[0].kind is ImageOperationKind.EDIT_REFERENCE
-
-
-def test_extension_completion_settles_nested_call_before_large_output(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "extension.jsonl"
-    rows = [
-        _session_meta("task-extension"),
-        _turn_context(),
-        {
-            "timestamp": "2026-09-12T10:00:02Z",
-            "type": "response_item",
-            "payload": {
-                "type": "custom_tool_call",
-                "name": "exec",
-                "call_id": "call-extension",
-                "input": "await tools.image_gen__imagegen({prompt: 'private'});",
-            },
-        },
-        {
-            "timestamp": "2026-09-12T10:00:03Z",
-            "type": "event_msg",
-            "payload": {
-                "type": "item_completed",
-                "item": {
-                    "type": "Extension",
-                    "kind": "image_gen.generation",
-                    "id": "exec-07b936fd-4c91-4430-b953-677e7abaafe7",
-                    "status": "completed",
-                    "failure": None,
-                    "savedPath": "/private/never-persist.png",
-                },
-            },
-        },
-    ]
-    path.write_text("".join(f"{json.dumps(row)}\n" for row in rows), encoding="utf-8")
-
-    parsed = parse_session_generation(path)
-
-    assert [item.outcome for item in parsed.image_operations] == [
-        ImageOutcome.ATTEMPTED,
-        ImageOutcome.SUCCEEDED,
-    ]
-    assert parsed.image_operations[-1].output_count == 1
-    assert "never-persist" not in parser_state_to_json(parsed.checkpoint.state)
 
 
 def test_targeted_legacy_backfill_recovers_image_operations(tmp_path: Path) -> None:

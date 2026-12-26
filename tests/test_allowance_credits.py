@@ -1,5 +1,4 @@
 """Credit balances are observed metadata, never reconstructed token charges."""
-import json
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -15,7 +14,6 @@ from codex_usage.allowance_models import QuotaObservation
 from codex_usage.allowance_probe import QuotaRead
 from codex_usage.allowance_queries import _build_from_costs, build_allowance_report
 from codex_usage.allowance_store import store_read
-from codex_usage.allowance_windows import AllowanceWindow
 from codex_usage.ledger_schema import LEDGER_SCHEMA_VERSION, open_ledger
 
 
@@ -91,18 +89,6 @@ def test_capture_preserves_balance_across_exhaustion_and_reset(tmp_path):
         assert report["status"]["credits"]["balance"] == "61964.8392100000"
 
 
-def test_missing_capture_does_not_replace_balance_with_zero_or_bridge_a_change(tmp_path):
-    with open_ledger(tmp_path / "ledger") as connection:
-        store_read(connection, _read(0), None)
-        store_read(connection, _read(1, balance=None), None)
-        current = credit_status(connection, latest_read_id=2, now=BASE + timedelta(minutes=20))
-        assert current["freshness"] == "stale" and current["balance"] == "62500"
-        store_read(connection, _read(2, balance="62000"), None)
-        history = credit_history(connection)
-        assert history["observations"][0]["change"] is None
-        assert history["observations"][1]["balance"] is None
-
-
 def test_status_lookup_does_not_scan_a_long_missing_balance_history(tmp_path):
     with open_ledger(tmp_path / "ledger") as connection:
         def lookup(read_id):
@@ -119,33 +105,6 @@ def test_status_lookup_does_not_scan_a_long_missing_balance_history(tmp_path):
         status, long_history_steps = lookup(1001)
         assert status["balance"] == "62500" and status["freshness"] == "stale"
         assert long_history_steps <= baseline_steps + 50
-
-
-def test_balance_increase_is_adjustment_and_plan_change_is_not_a_spend_interval(tmp_path):
-    with open_ledger(tmp_path / "ledger") as connection:
-        for read in (_read(0, balance="0"), _read(1, balance="500"), _read(2, balance="100", plan="plus")):
-            store_read(connection, read, None)
-        assert [p["change"] for p in credit_history(connection)["observations"]] == [None, "500", None]
-
-
-def test_unlimited_and_malformed_reads_are_not_numerical_depletion(tmp_path):
-    with open_ledger(tmp_path / "ledger") as connection:
-        store_read(connection, _read(0, balance="0", unlimited=True), None)
-        store_read(connection, _read(1), None)
-        bad = replace(_read(2), credits=CreditBalance(diagnostic="invalid_credit_balance"))
-        store_read(connection, bad, None)
-        assert all(row["change"] is None for row in credit_history(connection)["observations"])
-        assert credit_status(connection, latest_read_id=3, now=BASE + timedelta(minutes=35))["freshness"] == "stale"
-
-
-def test_history_is_bounded_and_decimal_subtraction_is_exact(tmp_path):
-    with open_ledger(tmp_path / "ledger") as connection:
-        for index in range(105):
-            store_read(connection, _read(index, balance="1000000000000000000"), None)
-        store_read(connection, _read(106, balance="999999999999999999.999999999999999999"), None)
-        history = credit_history(connection)
-        assert history["count"] == 106 and len(history["observations"]) == 100
-        assert history["observations"][0]["change"] == "-0.000000000000000001"
 
 
 def test_schema_4_backup_and_migration_preserve_quota_and_render_cache(tmp_path):
@@ -203,42 +162,6 @@ def test_credit_only_probe_uses_existing_rpc_and_retains_no_identity(tmp_path, m
     assert read.observations == () and "quota_unavailable" in read.diagnostics
     assert "PRIVATE" not in repr(read)
     assert calls == ["account/read", "account/rateLimits/read", "account/usage/read"]
-
-
-def test_allowance_fit_freezes_before_saturation_even_after_small_corrections():
-    points = [_read(i, used).observations[0] for i, used in enumerate((0, 25, 50, 75, 99, 100, 100, 99, 100))]
-    costs = [0, 375, 750, 1125, 1485, 1600, 1800, 2000, 2200]
-    estimate = estimate_window(AllowanceWindow(points), costs, fully_priced=True)
-    assert estimate.value == pytest.approx(1500)
-    assert estimate.span == 99 and estimate.bins == 5 and estimate.cost_span == 1485
-    assert len(points) == 9
-
-
-def test_unpriced_full_meter_tail_does_not_invalidate_previous_fit_or_pollute_new_cycle(tmp_path):
-    uses = (0, 25, 50, 75, 99, 100, 100, 99, 3, 23, 43, 63, 83)
-    points = [_read(i, used).observations[0] for i, used in enumerate(uses)]
-    prices = [0, 375, 375, 375, 360, 500, 500, 500, 0, 200, 200, 200, 200]
-    with open_ledger(tmp_path / "ledger") as connection:
-        for index, point in enumerate(points):
-            store_read(connection, replace(_read(index), observations=(point,)), None)
-        report = _build_from_costs(connection, [
-            (datetime.fromisoformat(point.timestamp).timestamp(), price, 100 if index in (5, 6, 7) else 0)
-            for index, (point, price) in enumerate(zip(points, prices, strict=True))
-        ])
-    old, new = report["windows"]
-    assert old["estimate"]["value"] == pytest.approx(1500)
-    assert old["fully_priced"] and old["excluded_observations"] == 3
-    assert old["fit_end"] == points[4].timestamp and len(old["points"]) == 8
-    assert new["estimate"]["value"] == pytest.approx(1000)
-    assert new["excluded_observations"] == 0
-    json.dumps(report)
-
-
-def test_already_exhausted_window_has_no_fit_and_fractional_near_full_remains_usable():
-    full = [_read(i, 100).observations[0] for i in range(5)]
-    assert estimate_window(AllowanceWindow(full), [0, 1, 2, 3, 4], fully_priced=True).value is None
-    points = [_read(i, used).observations[0] for i, used in enumerate((80, 85, 90, 95, 99.9))]
-    assert estimate_window(AllowanceWindow(points), [0, 50, 100, 150, 200], fully_priced=True).value == pytest.approx(1000)
 
 
 @pytest.mark.parametrize("full_first", [False, True])

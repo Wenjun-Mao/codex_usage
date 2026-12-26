@@ -4,11 +4,33 @@ use crate::wire::{AudioEvent, digest, object, unique};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) const KEY: &str = "audio_coverage_v1";
 pub(crate) const TRUSTED: &str =
     "from ledger_audio_events join ledger_generations using(generation_id) where status='trusted'";
+
+/// Retain the v2 snapshot signature. Coverage, optional-table state and
+/// trusted events may change without a change to the language revision.
+pub fn audio_stamp(db: &Connection) -> Result<String> {
+    ensure!(!db.is_autocommit(), "expected a pinned audio snapshot");
+    let projection = Audio::read(db)?;
+    if let Some(ref audio) = projection {
+        audio.check()?;
+    }
+    // Audio::read has already validated the optional schema, adoption
+    // contract and every managed event binding, including untrusted rows.
+    let present = db.table_exists(Some("main"), "ledger_audio_events")?;
+    let (managed, combined): (bool, i64) = db.query_row(
+        "select exists(select 1 from main.ledger_meta where key='native_v3_adopted'),
+                exists(select 1 from main.ledger_meta where key='private_fleet_audio_v1' and value='1')",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let payload = serde_json::to_vec(&(projection, managed, present, combined))?;
+    Ok(format!("audio-bound-v2:{:x}", Sha256::digest(payload)))
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,7 +84,7 @@ impl Audio {
             owner,
             receipt,
             at,
-            _,
+            project,
             kind,
             outcome,
             request,
@@ -72,7 +94,9 @@ impl Audio {
         ) in &self.events
         {
             ensure!(
-                digest(call)
+                *gid > 0
+                    && *project > 0
+                    && digest(call)
                     && digest(owner)
                     && (receipt.is_empty() || digest(receipt))
                     && *at > 0

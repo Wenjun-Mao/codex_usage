@@ -62,7 +62,7 @@ def contract_files(root=ROOT):
         "extensions/vscode/scripts/test-qualification.js", "extensions/vscode/package.json",
         "extensions/vscode/scripts/qualification-reporter.cjs",
         "scripts/verification/python-case-baseline.json", "scripts/verification/extension-case-baseline.json",
-        "scripts/verification/task-transfer-retirement.json",
+        "scripts/verification/task-transfer-retirement.json", "scripts/verification/rust-retirement.json",
         "scripts/check_speed_webview.py", "scripts/speed_native_target.py", "scripts/native_cdp.py",
         "scripts/breakdown_rpc_fixture.py", "scripts/usage_breakdown_fixture.py",
         "uv.lock", "extensions/vscode/package-lock.json"]
@@ -104,7 +104,7 @@ def contract_files(root=ROOT):
         "scripts/accept_disposable_handoff.js", "extensions/vscode/tsconfig.json"]
     # Include compile-time data (including SQL, CSS and pricing), and the
     # actual client sources and packaging entrypoints, not target/ or out/.
-    for directory in ("native/crates", "native/src", "native/tests",
+    for directory in ("native/crates", "native/src", "native/tests", "native/private-host",
                       "native/qualification/windows/desktop", "native/qualification/report", "extensions/vscode/src",
                       "extensions/vscode/scripts"):
         files += [path.relative_to(root).as_posix() for path in (root / directory).rglob("*")

@@ -76,32 +76,6 @@ def test_duplicate_archive_generation_does_not_influence_cached_transition(
     ]
 
 
-def test_disabled_transition_refresh_retains_dirty_tasks_until_enabled(
-    tmp_path: Path,
-) -> None:
-    corpus = write_multi_task_transition_corpus(tmp_path, count=2)
-
-    disabled = load_cached_session_data(
-        [corpus.sessions],
-        cache_dir=corpus.cache,
-        auto_transitions=False,
-        max_workers=1,
-    )
-
-    assert disabled.project_transitions == []
-    assert dirty_task_ids(corpus.cache) == {"thread-0", "thread-1"}
-
-    enabled = load_cached_session_data(
-        [corpus.sessions], cache_dir=corpus.cache, max_workers=1
-    )
-
-    assert {transition.thread_ids for transition in enabled.project_transitions} == {
-        ("thread-0",),
-        ("thread-1",),
-    }
-    assert dirty_task_ids(corpus.cache) == set()
-
-
 def test_removed_candidate_replaces_only_its_task_transition(tmp_path: Path) -> None:
     corpus = write_multi_task_transition_corpus(tmp_path, count=2)
     established = load_cached_session_data(

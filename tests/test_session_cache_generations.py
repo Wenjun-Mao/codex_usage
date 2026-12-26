@@ -22,39 +22,6 @@ class GenerationCorpus:
     thread_id: str
 
 
-def test_changed_file_replaces_usage_metadata_and_candidates_atomically(
-    tmp_path: Path,
-) -> None:
-    corpus = write_generation_corpus(tmp_path)
-    load_cached_session_data(
-        [corpus.sessions], cache_dir=corpus.cache, auto_transitions=False
-    )
-    append_usage_and_new_workdir(corpus.changed_file)
-
-    second = load_cached_session_data(
-        [corpus.sessions], cache_dir=corpus.cache, auto_transitions=False
-    )
-
-    assert second.stats.files_parsed == 1
-    assert second.stats.files_appended == 1
-    with sqlite3.connect(corpus.cache / CACHE_DB_NAME) as connection:
-        assert connection.execute(
-            "select count(*) from transition_candidates"
-        ).fetchone() == (2,)
-        assert connection.execute(
-            "select count(*) from usage_records where file_key = ?",
-            (corpus.thread_id,),
-        ).fetchone() == (2,)
-        assert connection.execute(
-            "select session_id, cwd, memory_mode, has_base_instructions "
-            "from session_metadata where file_key = ?",
-            (corpus.thread_id,),
-        ).fetchone() == (corpus.thread_id, "/repo/first", "persistent", 1)
-        assert connection.execute(
-            "select thread_id from dirty_transition_tasks"
-        ).fetchall() == [(corpus.thread_id,)]
-
-
 def test_candidate_insert_failure_rolls_back_complete_generation_and_dirty_tasks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

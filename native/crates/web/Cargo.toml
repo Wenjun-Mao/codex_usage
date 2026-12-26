@@ -6,7 +6,18 @@ publish.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+private-dashboard = ["dep:libc", "dep:sha2", "dep:usage-fleet"]
+
+[[bin]]
+name = "codex-usage-private"
+path = "src/bin/codex-usage-private.rs"
+required-features = ["private-dashboard"]
+
 [dependencies]
+libc = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+usage-fleet = { workspace = true, optional = true }
 usage-profile.workspace = true
 anyhow.workspace = true
 chrono.workspace = true

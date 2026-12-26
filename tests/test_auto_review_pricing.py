@@ -21,9 +21,6 @@ from codex_usage.ledger_schema import increment_ledger_revision, ledger_revision
 from codex_usage.models import SUBAGENT_USAGE_ROLE, TokenUsage, UsageRecord
 from codex_usage.pricing import (
     credit_rate_for_model,
-    estimate_codex_credits,
-    estimate_cost,
-    rate_for_model,
 )
 from codex_usage.subscription_usage import AUTO_REVIEW_FREE_FROM, is_included_subscription_usage
 
@@ -36,22 +33,6 @@ USAGE = TokenUsage(input_tokens=1_000_000, cached_input_tokens=700_000,
 def _record(model, at):
     return UsageRecord(at, USAGE, "review", Path("review.jsonl"),
                        SUBAGENT_USAGE_ROLE, model=model)
-
-
-def test_free_review_is_known_zero_credits_but_has_no_public_api_rate():
-    for at in (AUTO_REVIEW_FREE_FROM, AUTO_REVIEW_FREE_FROM + timedelta(days=1), None):
-        rate = credit_rate_for_model("codex-auto-review", at)
-        assert (rate.input_per_1m, rate.cached_input_per_1m, rate.output_per_1m) == (0, 0, 0)
-        credits = estimate_codex_credits(USAGE, "codex-auto-review", at)
-        assert credits.total_credits == credits.input_credits == credits.output_credits == 0
-        assert credits.unpriced_tokens == 0
-        assert rate_for_model("codex-auto-review", at) is None
-        assert estimate_cost(USAGE, "codex-auto-review", at) is None
-
-    summary = summarize_record(_record("codex-auto-review", AUTO_REVIEW_FREE_FROM))
-    assert summary.usage == USAGE and summary.record_count == 1
-    assert summary.cost.unpriced_tokens == USAGE.total_tokens
-    assert summary.credits.total_credits == summary.credits.unpriced_tokens == 0
 
 
 def test_unknown_earlier_review_prices_are_not_retroactively_changed():

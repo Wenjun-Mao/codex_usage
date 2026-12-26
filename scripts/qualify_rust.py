@@ -8,12 +8,14 @@ from release.native_runtime import TRIPLES
 from release.native_tests import EVIDENCE, validate_native_tests
 from release.policy import ROOT, canonical
 
+WORKSPACE_FLAGS = ["--workspace", "--features", "usage-fleet/managed-export,usage-web/private-dashboard"]
+
 
 def qualify(target):
     env = rust_env(target, clean_env())
     env["USAGE_LEDGER_TEST_PYTHON"] = sys.executable
     runs = {}
-    for group, flags in (("workspace", ["--workspace"]),
+    for group, flags in (("workspace", WORKSPACE_FLAGS),
                          ("marketplace", ["--features", "marketplace", "--test", "marketplace",
                                           "--test", "marketplace_boundaries"]),
                          ("upgrade", ["-p", "usage-ledger", "--test", "released_rollout"])):

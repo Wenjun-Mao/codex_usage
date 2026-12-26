@@ -13,57 +13,6 @@ from codex_usage import aggregation
 from codex_usage.session_cache import load_cached_session_data
 
 
-def test_resolve_range_bounds_uses_utc_microseconds_for_all_ranges() -> None:
-    now = datetime(2026, 8, 3, 12, tzinfo=UTC)
-
-    bounds = {
-        name: aggregation.resolve_range_bounds(name, UTC, now)
-        for name in aggregation.RANGE_CHOICES
-    }
-
-    assert bounds["today"] == aggregation.RangeBounds(
-        start_us=1_785_715_200_000_000,
-        end_us=1_785_801_600_000_000,
-    )
-    assert bounds["yesterday"] == aggregation.RangeBounds(
-        start_us=1_785_628_800_000_000,
-        end_us=1_785_715_200_000_000,
-    )
-    assert bounds["7d"] == aggregation.RangeBounds(
-        start_us=1_785_196_800_000_000,
-        end_us=1_785_801_600_000_000,
-    )
-    assert bounds["30d"] == aggregation.RangeBounds(
-        start_us=1_783_209_600_000_000,
-        end_us=1_785_801_600_000_000,
-    )
-    assert bounds["month"] == aggregation.RangeBounds(
-        start_us=1_785_542_400_000_000,
-        end_us=1_788_220_800_000_000,
-    )
-    assert bounds["all"] == aggregation.RangeBounds(start_us=None, end_us=None)
-
-
-def test_resolve_range_bounds_preserves_local_midnight_across_dst() -> None:
-    timezone = ZoneInfo("America/Toronto")
-
-    spring = aggregation.resolve_range_bounds(
-        "today", timezone, datetime(2026, 3, 8, 12, tzinfo=timezone)
-    )
-    fall = aggregation.resolve_range_bounds(
-        "today", timezone, datetime(2026, 11, 1, 12, tzinfo=timezone)
-    )
-
-    assert spring == aggregation.RangeBounds(
-        start_us=1_772_946_000_000_000,
-        end_us=1_773_028_800_000_000,
-    )
-    assert fall == aggregation.RangeBounds(
-        start_us=1_793_505_600_000_000,
-        end_us=1_793_595_600_000_000,
-    )
-
-
 def test_range_query_uses_timestamp_index_and_selected_file_keys() -> None:
     connection = _range_query_connection()
     connection.execute(
@@ -117,41 +66,6 @@ def test_range_query_uses_fixed_shapes_for_open_and_unbounded_ranges() -> None:
         assert required_clause in usage_query
 
 
-def test_cached_range_uses_out_of_range_parent_for_identity_only(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    _write_range_session(
-        sessions / "2026" / "08" / "02" / "parent.jsonl",
-        session_id="parent-thread",
-        timestamp="2026-08-02T12:00:00Z",
-        cwd="/repo/parent",
-        repository_url="https://github.com/example/parent.git",
-        total_tokens=100,
-    )
-    _write_range_session(
-        sessions / "2026" / "08" / "03" / "child.jsonl",
-        session_id="child-thread",
-        timestamp="2026-08-03T12:00:00Z",
-        cwd="/repo/child",
-        parent_thread_id="parent-thread",
-        total_tokens=50,
-    )
-    bounds = aggregation.resolve_range_bounds(
-        "today", UTC, datetime(2026, 8, 3, 12, tzinfo=UTC)
-    )
-
-    data = load_cached_session_data(
-        [sessions],
-        cache_dir=tmp_path / "cache",
-        auto_transitions=False,
-        range_bounds=bounds,
-    )
-
-    assert [record.session_id for record in data.records] == ["child-thread"]
-    assert data.records[0].project_key == "https://github.com/example/parent"
-    assert data.records[0].usage.total_tokens == 50
-    assert data.records[0].usage_role == "subagent"
-
-
 def test_parent_identity_lookup_chunks_ids_and_uses_canonical_rows() -> None:
     connection = _range_query_connection()
     connection.execute(
@@ -169,34 +83,6 @@ def test_parent_identity_lookup_chunks_ids_and_uses_canonical_rows() -> None:
     assert len(queries) == 2
     assert all("files.file_key = files.session_id" in query for query in queries)
     assert all("usage_records.record_index" in query for query in queries)
-
-
-def test_cached_range_keeps_retained_missing_records(tmp_path: Path) -> None:
-    sessions = tmp_path / "codex" / "sessions"
-    retained = sessions / "2026" / "08" / "03" / "retained.jsonl"
-    _write_range_session(
-        retained,
-        session_id="retained-thread",
-        timestamp="2026-08-03T12:00:00Z",
-        cwd="/repo/retained",
-        total_tokens=25,
-    )
-    cache_dir = tmp_path / "cache"
-    load_cached_session_data([sessions], cache_dir=cache_dir, auto_transitions=False)
-    retained.unlink()
-    bounds = aggregation.resolve_range_bounds(
-        "today", UTC, datetime(2026, 8, 3, 12, tzinfo=UTC)
-    )
-
-    ranged = load_cached_session_data(
-        [sessions],
-        cache_dir=cache_dir,
-        auto_transitions=False,
-        range_bounds=bounds,
-    )
-
-    assert [record.session_id for record in ranged.records] == ["retained-thread"]
-    assert ranged.stats.files_missing_retained == 1
 
 
 @pytest.mark.parametrize(

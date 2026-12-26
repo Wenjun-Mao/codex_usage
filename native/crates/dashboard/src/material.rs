@@ -17,6 +17,11 @@ pub struct Material {
     speed: SpeedSnapshot,
 }
 
+pub struct Presentation<'a> {
+    pub compact: bool,
+    pub project_group: Option<&'a Value>,
+}
+
 impl Material {
     pub fn read(
         db: &Connection,
@@ -25,8 +30,12 @@ impl Material {
         status: &Value,
         key: String,
         scope: &str,
-        compact: bool,
+        presentation: Presentation<'_>,
     ) -> Result<Self> {
+        let Presentation {
+            compact,
+            project_group,
+        } = presentation;
         let filter = Filter {
             start_us: s.start_us,
             end_us: s.end_us,
@@ -46,7 +55,7 @@ impl Material {
         let overview = speed.report()?;
         let mut before = summary::kpis(&data, s, partial);
         before += &coverage::moves(db, s)?;
-        let mut after = economics::render(&data, compact);
+        let mut after = economics::render(&data, compact, project_group)?;
         let image_filter = Filter {
             projects: s.image_projects(),
             ..filter
@@ -72,17 +81,29 @@ impl Material {
         })
     }
 
-    pub fn speed(&self, query: &Query) -> Result<SpeedReport> {
-        Ok(self
-            .speed
-            .navigate(query)
-            .map_err(|_| ApiError::bad_request("Invalid speed navigation"))?)
+    pub fn speed(&self, query: &Query, machine_view: bool) -> Result<SpeedReport> {
+        let report = if machine_view {
+            self.speed
+                .navigate_web(query, self.data.all.models.keys().map(String::as_str))
+        } else {
+            self.speed.navigate(query)
+        };
+        Ok(report.map_err(|_| ApiError::bad_request("Invalid speed navigation"))?)
     }
     pub fn reusable(&self) -> bool {
         self.data.all.total.responses <= 250_000
             && self.before.len() + self.after.len() <= 16 * 1024 * 1024
     }
 }
+
+const WEB_CSS: &str = concat!(
+    include_str!("../styles/project-group.css"),
+    r#"
+    .speed-range-summary h3 { margin: 0; font-size: 14px; }
+    .speed-range-summary p,.speed-range-summary ul { margin-block: 4px; }
+    .speed-range-summary ul { padding-inline-start: 20px; overflow-wrap: anywhere; }
+    .speed-range-summary .speed-small { display: inline; }"#
+);
 
 pub fn document(
     theme: &str,
@@ -91,8 +112,10 @@ pub fn document(
     allowance: &str,
     breakdown: &str,
     speed: &str,
+    machine_view: bool,
 ) -> String {
     let notice = coverage::warning(status);
+    let web_css = if machine_view { WEB_CSS } else { "" };
     let mut html = format!(
         r#"<!doctype html>
 <html lang="en" data-codex-theme="{theme}">
@@ -101,7 +124,7 @@ pub fn document(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Codex Usage Report</title>
   <style>
-{}
+{}{web_css}
   </style>
 </head>
 <body>

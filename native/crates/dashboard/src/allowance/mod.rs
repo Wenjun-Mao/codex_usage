@@ -26,7 +26,14 @@ fn meter_value(n: f64) -> String {
     value
 }
 
-fn buckets(data: &Value, s: &Selection, weekly: bool) -> Result<String> {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Layout {
+    Expanded,
+    Companion,
+    Shared,
+}
+
+fn buckets(data: &Value, s: &Selection, layout: Layout) -> Result<String> {
     let mut html = String::new();
     let status = &data["status"];
     let state = status["probe_status"].as_str().unwrap_or("unavailable");
@@ -60,9 +67,9 @@ fn buckets(data: &Value, s: &Selection, weekly: bool) -> Result<String> {
             percent(remaining)
         );
         let paces = &data["paces"][i];
-        let compact = weekly && values(&status["active_buckets"]).len() == 1;
+        let compact = layout != Layout::Expanded && values(&status["active_buckets"]).len() == 1;
         let summary = compact
-            .then(|| weekly::summary(bucket, paces, state, s, remaining, &meter))
+            .then(|| weekly::summary(bucket, paces, state, s, remaining, &meter, layout))
             .flatten();
         let (track, end) = if let Some(row) = summary {
             write!(html, r#"<details class="allowance-bucket cu-week">{row}"#).unwrap();
@@ -159,7 +166,7 @@ pub fn render(
     state: Option<&Value>,
     mode: &str,
 ) -> Result<(String, Value)> {
-    panel(account, s, context, state, mode, false)
+    panel(account, s, context, state, mode, Layout::Expanded)
 }
 
 pub(super) fn panel(
@@ -168,7 +175,7 @@ pub(super) fn panel(
     context: &str,
     state: Option<&Value>,
     mode: &str,
-    weekly: bool,
+    layout: Layout,
 ) -> Result<(String, Value)> {
     ensure!(
         matches!(mode, "deferred" | "eager" | "requested"),
@@ -201,7 +208,7 @@ pub(super) fn panel(
     let history = history::panel(page.as_ref(), s.timezone, &nav)?;
     let html = format!(
         r#"<section class="card plan-allowance" id="plan-allowance" aria-labelledby="plan-allowance-title"><div class="allowance-heading"><h2 id="plan-allowance-title">Plan Allowance</h2>{title}</div><p class="muted">Account-wide · unaffected by project and date filters.</p><div class="allowance-buckets">{}</div><h3>Observed API-equivalent value per 100% allowance</h3><div class="allowance-economics">{}</div>{warning}<details class="allowance-history-panel"{open}><summary>Allowance history</summary><!-- allowance-history:start -->{history}<!-- allowance-history:end -->{}</details></section>"#,
-        buckets(data, s, weekly)?,
+        buckets(data, s, layout)?,
         economics(data),
         balance::details(data, s.timezone)
     );

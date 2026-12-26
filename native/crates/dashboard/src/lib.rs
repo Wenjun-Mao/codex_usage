@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use material::Material;
 use receipts::{Identity, Kind, Publication};
 use serde_json::{Value, json};
-pub use status::{presentation_scope, projects, status};
+pub use status::{coverage_stamp, presentation_scope, projects, status};
 use std::{path::Path, time::Instant};
 use usage_account::{Engine, Snapshot};
 use usage_agent::ApiError;
@@ -102,8 +102,14 @@ impl Dashboard {
         let report_scope = presentation_scope(&selected, &id.token)?;
         let detail = receipts::state(&tx, Kind::BreakDown, query, &id, mode)?;
         let page = receipts::state(&tx, Kind::Allowance, query, &id, mode)?;
-        let slot = if delivery == Delivery::Worker && mode == "deferred" {
-            prepared::Slot::for_report(&id, query, &current, now)
+        let machine_view = delivery == Delivery::Worker;
+        // A host-owned presentation rule is never a browser filter or a
+        // companion setting. Both levels of HTML reuse must include it.
+        let project_group = settings
+            .get("project_group")
+            .filter(|v| machine_view && !v.is_null());
+        let slot = if machine_view && mode == "deferred" {
+            prepared::Slot::for_report(&id, query, &current, now, project_group)
         } else {
             None
         };
@@ -130,6 +136,7 @@ impl Dashboard {
         let cache_key = digest(&json!([
             id.selected,
             compact,
+            project_group,
             current["last_capture_outcome"],
             current["image_backfill"],
             current["speed"]
@@ -146,17 +153,24 @@ impl Dashboard {
                     &current,
                     cache_key,
                     &id.selected,
-                    compact,
+                    material::Presentation {
+                        compact,
+                        project_group,
+                    },
                 )?,
             };
-            let speed = material.speed(query)?;
+            let speed = material.speed(query, machine_view)?;
             let (panel, allowance_nav) = allowance::panel(
                 account,
                 &selected,
                 &id.selected,
                 page.as_ref(),
                 mode,
-                compact,
+                if compact {
+                    allowance::Layout::Companion
+                } else {
+                    allowance::Layout::Expanded
+                },
             )
             .context("render allowance")?;
             let (chart, breakdown_nav) = usage_chart::render(
@@ -176,6 +190,7 @@ impl Dashboard {
                 &panel,
                 &chart,
                 &speed.html,
+                machine_view,
             );
             let mut payload =
                 json!({"ledger_revision":id.revision,"cache_hit":hit,"report_scope":report_scope});
@@ -232,4 +247,29 @@ fn deliver(
     response["status"] = current;
     response["elapsed_seconds"] = json!(started.elapsed().as_secs_f64());
     Ok(response)
+}
+
+#[test]
+fn speed_presentation_follows_delivery_even_on_reuse() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("private/test.db");
+    drop(usage_ledger::open_writer(&path)?);
+    let settings = json!({"timezone":"America/Toronto"});
+    let q = serde_json::from_value(json!({"range":["today"],"allowance_history":["deferred"]}))?;
+    let now = "2026-11-01T16:00:00Z".parse()?;
+    let mut dashboard = Dashboard::default();
+    let web = dashboard.web_report(&path, &settings, &q, now)?;
+    let desktop = dashboard.report(&path, &settings, &q, now)?;
+    let warm = Dashboard::default().web_report(&path, &settings, &q, now)?;
+    assert_eq!(desktop["cache_hit"], true);
+    assert_eq!(warm["cache_hit"], true);
+    assert_eq!(warm["html"], web["html"]);
+    assert_eq!(desktop["speed_navigation"], web["speed_navigation"]);
+    let html = web["html"].as_str().unwrap();
+    assert!(html.contains("Selected machine view timing coverage:"));
+    assert!(html.contains("No eligible timing in the selected range."));
+    let html = desktop["html"].as_str().unwrap();
+    assert!(html.contains("Account-wide timing history:"));
+    assert!(!html.contains("speed-range-summary"));
+    Ok(())
 }

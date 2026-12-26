@@ -1,5 +1,6 @@
 //! A compact header for one current weekly limit. No additional reads or
 //! actions: the existing exact readings are the body of the disclosure.
+use super::Layout;
 use super::pace::{Forecast, forecast, span};
 use super::time::{at, percent, reset_label, values};
 use chrono::Duration;
@@ -61,6 +62,7 @@ pub(super) fn summary(
     s: &Selection,
     remaining: f64,
     meter: &str,
+    layout: Layout,
 ) -> Option<String> {
     if state != "fresh" || bucket["duration_minutes"] != WEEK {
         return None;
@@ -74,15 +76,29 @@ pub(super) fn summary(
         return None;
     }
     let left = percent(remaining);
-    let title = reset_label(&bucket["resets_at"], s.timezone);
+    let title = if layout == Layout::Companion {
+        format!(
+            r#" title="{}""#,
+            reset_label(&bucket["resets_at"], s.timezone)
+        )
+    } else {
+        String::new()
+    };
     let when = reset.to_rfc3339();
     let short = reset.format("%b %-d, %H:%M %Z");
     let note = daily(paces, bucket, s);
+    // The shared host builds its summary label from the adjacent text nodes.
+    let gap = if layout == Layout::Shared { "" } else { "\n" };
+    let value = format!(
+        r#"<span class="cu-allowance-value"><span>Weekly allowance</span><strong>{left}% left</strong></span>"#
+    );
+    let track =
+        format!(r#"<span class="cu-allowance-track">{meter}<span>Account-wide</span></span>"#);
+    let detail = format!(
+        r#"<span class="cu-allowance-detail"><strong>Resets <time datetime="{when}"{title}>{short}</time></strong><span>{note}</span></span>"#
+    );
     Some(format!(
-        r#"<summary class="cu-allowance"><span class="cu-allowance-value"><span>Weekly allowance</span><strong>{left}% left</strong></span>
-<span class="cu-allowance-track">{meter}<span>Account-wide</span></span>
-<span class="cu-allowance-detail"><strong>Resets <time datetime="{when}" title="{title}">{short}</time></strong><span>{note}</span></span>
-<span class="cu-allowance-chevron" aria-hidden="true"></span></summary>"#
+        r#"<summary class="cu-allowance">{value}{gap}{track}{gap}{detail}{gap}<span class="cu-allowance-chevron" aria-hidden="true"></span></summary>"#
     ))
 }
 
@@ -115,10 +131,24 @@ mod tests {
     use super::super::buckets;
 
     #[test]
+    fn shared_week_keeps_the_meter_and_observations_without_a_duplicate_timestamp_label() {
+        let (s, data) = sample();
+        let shared = buckets(&data, &s, Layout::Shared).unwrap();
+        let companion = buckets(&data, &s, Layout::Companion).unwrap();
+        let (head, detail) = shared.split_once("</summary>").unwrap();
+        assert!(head.contains("68% left") && head.contains("<time datetime="));
+        assert!(!head.contains('\n'));
+        assert!(!head.contains(" title="));
+        assert_eq!(shared.matches("<meter ").count(), 1);
+        assert_eq!(detail, companion.split_once("</summary>").unwrap().1);
+        assert!(companion.contains(" title="));
+    }
+
+    #[test]
     fn weekly_opens_in_place_with_the_same_single_meter_and_detailed_evidence() {
         let (s, data) = sample();
-        let classic = buckets(&data, &s, false).unwrap();
-        let html = buckets(&data, &s, true).unwrap();
+        let classic = buckets(&data, &s, Layout::Expanded).unwrap();
+        let html = buckets(&data, &s, Layout::Companion).unwrap();
         assert!(!classic.contains("<details"));
         assert!(html.starts_with(r#"<details class="allowance-bucket cu-week"><summary"#));
         assert!(
@@ -146,8 +176,8 @@ mod tests {
             let mut example = data.clone();
             example["status"]["probe_status"] = json!(value);
             assert_eq!(
-                buckets(&example, &s, true).unwrap(),
-                buckets(&example, &s, false).unwrap()
+                buckets(&example, &s, Layout::Companion).unwrap(),
+                buckets(&example, &s, Layout::Expanded).unwrap()
             );
         }
         for (key, value) in [
@@ -160,8 +190,8 @@ mod tests {
             let mut example = data.clone();
             example["status"]["active_buckets"][0][key] = value;
             assert_eq!(
-                buckets(&example, &s, true).unwrap(),
-                buckets(&example, &s, false).unwrap()
+                buckets(&example, &s, Layout::Companion).unwrap(),
+                buckets(&example, &s, Layout::Expanded).unwrap()
             );
         }
         let weekly = &data["status"]["active_buckets"][0];
@@ -173,8 +203,8 @@ mod tests {
             let mut example = data.clone();
             example["status"]["active_buckets"] = limits;
             assert_eq!(
-                buckets(&example, &s, true).unwrap(),
-                buckets(&example, &s, false).unwrap()
+                buckets(&example, &s, Layout::Companion).unwrap(),
+                buckets(&example, &s, Layout::Expanded).unwrap()
             );
         }
     }
@@ -194,7 +224,7 @@ mod tests {
             let mut example = data.clone();
             example["paces"][0][1][key] = value;
             assert!(
-                buckets(&example, &s, true)
+                buckets(&example, &s, Layout::Companion)
                     .unwrap()
                     .contains("Daily pace unavailable")
             );
@@ -204,7 +234,7 @@ mod tests {
             let mut example = data.clone();
             example["paces"][0] = rows;
             assert!(
-                buckets(&example, &s, true)
+                buckets(&example, &s, Layout::Companion)
                     .unwrap()
                     .contains("Daily pace unavailable")
             );
@@ -214,7 +244,7 @@ mod tests {
         p["coverage_complete"] = json!(true);
         p["exhaustion"] = json!(s.now.timestamp() + 136 * 3600);
         p["reset_balance"] = json!(24.);
-        let report = buckets(&data, &s, true).unwrap();
+        let report = buckets(&data, &s, Layout::Companion).unwrap();
         assert!(report.contains("Est. daily pace (6h): 24% left at reset"));
         assert!(report.contains("About 24% would remain at reset."));
     }
@@ -227,18 +257,18 @@ mod tests {
         bucket["resets_at"] = json!(now + 3600);
         data["paces"][0][1]["reset"] = json!(now + 3600);
         data["paces"][0][1]["exhaustion"] = json!(now + 3500);
-        let near = buckets(&data, &s, true).unwrap();
+        let near = buckets(&data, &s, Layout::Companion).unwrap();
         assert_eq!(near.matches("run out near reset").count(), 2);
         s.now += Duration::minutes(30);
-        let expired = buckets(&data, &s, true).unwrap();
+        let expired = buckets(&data, &s, Layout::Companion).unwrap();
         let (header, detail) = expired.split_once("</summary>").unwrap();
         assert!(header.contains("Forecast awaiting fresh capture"));
         assert!(detail.contains("Daily · 6h:</strong> Forecast awaiting fresh capture"));
         assert!(!expired.contains("run out near reset"));
         s.now += Duration::minutes(30);
         assert_eq!(
-            buckets(&data, &s, true).unwrap(),
-            buckets(&data, &s, false).unwrap()
+            buckets(&data, &s, Layout::Companion).unwrap(),
+            buckets(&data, &s, Layout::Expanded).unwrap()
         );
     }
 
@@ -246,7 +276,7 @@ mod tests {
     fn tiny_remaining_is_never_rounded_to_zero() {
         let (s, mut data) = sample();
         data["status"]["active_buckets"][0]["used_percent"] = json!(99.999);
-        let html = buckets(&data, &s, true).unwrap();
+        let html = buckets(&data, &s, Layout::Companion).unwrap();
         assert!(html.contains("&lt;0.01% left") && html.contains("&lt;0.01% remaining"));
     }
 }

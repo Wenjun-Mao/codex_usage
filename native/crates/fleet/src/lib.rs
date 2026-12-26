@@ -1,6 +1,9 @@
 //! Offline fleet v1. Readers use a private, initialized profile. Explicit
 //! copy and merge inputs must be quiescent. No home discovery or remote commands.
 mod audio;
+pub use audio::audio_stamp;
+#[cfg(feature = "managed-export")]
+pub mod managed_export;
 mod saved;
 
 pub fn run(args: Vec<std::ffi::OsString>) -> anyhow::Result<i32> {
@@ -19,6 +22,8 @@ pub fn run(args: Vec<std::ffi::OsString>) -> anyhow::Result<i32> {
 mod import;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod merge;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use merge::build_private as merge_private;
 mod projection;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod sandbox;

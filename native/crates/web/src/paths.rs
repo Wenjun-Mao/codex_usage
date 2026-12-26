@@ -10,7 +10,7 @@ pub struct Home {
     pub mac: bool,
 }
 
-fn valid_id(prefix: &str, name: &str) -> bool {
+pub(super) fn valid_id(prefix: &str, name: &str) -> bool {
     name.strip_prefix(prefix).is_some_and(|suffix| {
         suffix.len() == 32
             && suffix

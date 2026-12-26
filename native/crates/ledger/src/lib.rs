@@ -23,7 +23,7 @@ pub use owner::CollectorLock;
 pub use reclaim::CheckpointResult;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use rollout::FleetDraft;
-pub use rollout::ROLLOUT_RECEIPT;
+pub use rollout::{ROLLOUT_RECEIPT, read_after_capture, verify_managed_reader};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, functions::FunctionFlags};
 use schema::Catalog;
 use serde_json::{Value, json};

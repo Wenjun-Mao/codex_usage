@@ -1,0 +1,12 @@
+.project-economics-qa-group { border-block: 1px solid var(--border); min-width: 0; }
+.project-economics-qa-group > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 11px 10px; cursor: pointer; font-weight: 650; }
+.project-economics-qa-group > summary::before { content: ">"; flex: none; color: var(--muted); }
+.project-economics-qa-group[open] > summary::before { transform: rotate(90deg); }
+.project-economics-qa-group > summary > :first-child { margin-inline-end: auto; }
+.project-economics-qa-group > summary:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+.project-economics-qa-runs { display: grid; gap: 6px; margin: 0 0 10px 16px; min-width: 0; }
+.project-economics-qa-runs .project-economics-project-name { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .project-economics-qa-group > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; }
+  .project-economics-qa-group > summary > :last-child { grid-column: 2; text-align: left; }
+}

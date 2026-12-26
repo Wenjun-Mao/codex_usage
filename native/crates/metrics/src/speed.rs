@@ -2,6 +2,7 @@ mod calendar;
 mod chart;
 mod marks;
 mod query;
+mod summary;
 
 use crate::{Filter, speed_status};
 use anyhow::Result;
@@ -77,36 +78,43 @@ impl SpeedSnapshot {
     }
 
     pub fn report(&self) -> Result<SpeedReport> {
-        self.render(&self.initial)
+        self.render(&self.initial, None)
     }
 
     /// Only the three speed_* controls apply. Global filters are frozen.
     pub fn navigate(&self, controls: &Query) -> Result<SpeedReport> {
-        self.render(&self.initial.page(controls)?)
+        self.render(&self.initial.page(controls)?, None)
     }
 
-    fn render(&self, nav: &Nav) -> Result<SpeedReport> {
+    /// The web host selects a machine before applying project/date filters.
+    /// Supply the usage models from that same pinned selection, not the
+    /// current hourly window or an independent read of the ledger.
+    pub fn navigate_web<'a>(
+        &self,
+        controls: &Query,
+        usage_models: impl IntoIterator<Item = &'a str>,
+    ) -> Result<SpeedReport> {
+        let nav = self.initial.page(controls)?;
+        let range = summary::selected(&self.data, usage_models);
+        self.render(&nav, Some(&range))
+    }
+
+    fn render(&self, nav: &Nav, web_summary: Option<&str>) -> Result<SpeedReport> {
         let summaries = self
             .data
             .models
             .iter()
             .map(|(model, series)| {
-                let html = if let Some(s) = &series.summary {
-                    let title = escape(&marks::detail(s)).replace('\n', "&#10;");
-                    let small = if s.small() {
-                        r#" <small class="speed-small">Small sample</small>"#
-                    } else {
-                        ""
-                    };
-                    format!(r#"<span title="{title}">{:.1}</span>{small}"#, s.median)
-                } else {
-                    UNAVAILABLE.into()
-                };
+                let html = series
+                    .summary
+                    .as_ref()
+                    .map(|stats| summary::median(stats, ""))
+                    .unwrap_or_else(|| UNAVAILABLE.into());
                 (model.clone(), html)
             })
             .collect();
         Ok(SpeedReport {
-            html: render(&self.data, nav, &self.status, self.timezone),
+            html: render(&self.data, nav, &self.status, self.timezone, web_summary),
             navigation: serde_json::to_value(nav)?,
             summaries,
         })
@@ -168,8 +176,8 @@ fn hourly(data: &Data, nav: &Nav, tz: Tz, full: &str, days: &str) -> String {
     )
 }
 
-fn render(data: &Data, nav: &Nav, status: &Value, tz: Tz) -> String {
-    let (chart, rows) = chart::plot(data, nav, tz, false);
+fn render(data: &Data, nav: &Nav, status: &Value, tz: Tz, web_summary: Option<&str>) -> String {
+    let (mut chart, rows) = chart::plot(data, nav, tz, false);
     let legend = data
         .models
         .iter()
@@ -192,7 +200,22 @@ fn render(data: &Data, nav: &Nav, status: &Value, tz: Tz) -> String {
             .collect::<Vec<_>>()
             .join("; ")
     };
-    let empty = if rows.is_empty() {
+    let (summary, coverage) = if let Some(summary) = web_summary {
+        if rows.is_empty() {
+            let bucket = if nav.granularity == "hourly" {
+                "hour"
+            } else {
+                "day"
+            };
+            chart = format!(
+                r#"<div class="speed-empty">No points in the displayed window. Each model needs five eligible responses in the same {bucket} to plot a point.</div>"#
+            );
+        }
+        (summary, "Selected machine view timing coverage")
+    } else {
+        ("", "Account-wide timing history")
+    };
+    let empty = if web_summary.is_none() && rows.is_empty() {
         r#"<p class="muted">No buckets with at least five eligible responses. Missing timing is not missing usage.</p>"#
     } else {
         ""
@@ -202,7 +225,7 @@ fn render(data: &Data, nav: &Nav, status: &Value, tz: Tz) -> String {
     let checked = number(complete + unmeasurable);
     let waiting = number(pending);
     let mut html = format!(
-        r#"<section class="section observed-speed" aria-labelledby="observed-speed-heading"><div class="speed-heading"><h2 id="observed-speed-heading">Observed Output Speed</h2><nav class="speed-modes" aria-label="Speed granularity">{modes}</nav></div><div class="speed-scope">{full} &middot; {days}</div><div class="speed-legend">{legend}</div>{window}{chart}<div class="speed-progress">Account-wide timing history: {checked} sources checked &middot; {waiting} pending</div>{empty}"#
+        r#"<section class="section observed-speed" aria-labelledby="observed-speed-heading"><div class="speed-heading"><h2 id="observed-speed-heading">Observed Output Speed</h2><nav class="speed-modes" aria-label="Speed granularity">{modes}</nav></div><div class="speed-scope">{full} &middot; {days}</div>{summary}<div class="speed-legend">{legend}</div>{window}{chart}<div class="speed-progress">{coverage}: {checked} sources checked &middot; {waiting} pending</div>{empty}"#
     );
     html.push_str(&format!(r#"<details class="speed-evidence"><summary>Timing evidence and coverage</summary><p>{complete} measured sources; {pending} pending; {unmeasurable} unmeasurable. "#));
     html.push_str(concat!(

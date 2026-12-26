@@ -1,4 +1,7 @@
 use super::summary::{share, tenths};
+mod grouping;
+use anyhow::Result;
+use serde_json::Value;
 use std::fmt::Write;
 use usage_query::{Coverage, Economics, Group, Metrics, Usage};
 use usage_view::{adaptive_usd, compact, decimal, escape, model_order, number};
@@ -163,8 +166,8 @@ fn table(name: &str, kind: &str, title: &str, heads: &[&str], body: &str) -> Str
     write!(s, "</tr></thead><tbody>{body}</tbody></table></div>").unwrap();
     s
 }
-fn project(group: &Group) -> String {
-    let title = escape(&group.label);
+fn project(group: &Group, label: &str) -> String {
+    let title = escape(label);
     let m = &group.economics.metrics;
     let mut models: Vec<_> = group.models.iter().collect();
     models.sort_by_cached_key(|(name, _)| model_order(name));
@@ -279,11 +282,11 @@ fn project(group: &Group) -> String {
     )
 }
 
-pub fn render(data: &Usage, compact: bool) -> String {
+pub fn render(data: &Usage, compact: bool, group: Option<&Value>) -> Result<String> {
     let mut s=r#"<section class="section project-economics" data-report-section="project-economics" aria-labelledby="project-economics-heading">"#.to_string();
     if data.projects.is_empty() {
         s.push_str(r#"<h2 id="project-economics-heading">Project Economics</h2><p class="muted">No positive ledger usage is available for project economics.</p></section>"#);
-        return s;
+        return Ok(s);
     }
     s.push_str(r#"<div class="project-economics-heading"><div><h2 id="project-economics-heading">Project Economics</h2><p class="muted">Turn measures use selected responses with a non-empty turn ID. Per-model measures use that model&#x27;s own usage. Response cost averages use fully priced responses; turn cost averages use fully priced turns. Token totals include input (including cached input) and output.</p></div><span class="project-economics-source">Ledger only</span></div>"#);
     let e = &data.all.economics;
@@ -301,13 +304,18 @@ pub fn render(data: &Usage, compact: bool) -> String {
     s.push_str(
         r#"<div class="project-economics-projects" aria-label="Project economics details">"#,
     );
-    for (_, g) in data.by_tokens() {
-        s.push_str(&project(g));
+    let projects = data.by_tokens();
+    if let Some(config) = group {
+        grouping::append(&mut s, projects, config)?;
+    } else {
+        for (_, g) in projects {
+            s.push_str(&project(g, &g.label));
+        }
     }
     s.push_str("</div>");
     if compact {
         s.push_str("</details>");
     }
     s.push_str("</section>");
-    s
+    Ok(s)
 }

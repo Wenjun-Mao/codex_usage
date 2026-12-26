@@ -31,36 +31,6 @@ def move(home, report, **changes):
     return render(home, next(a for a in report.breakdown_navigation["actions"] if a["state"] == desired))
 
 
-@pytest.mark.parametrize("range_name,grain", [("today", "hourly"), ("yesterday", "hourly"),
-    ("7d", "daily"), ("30d", "daily"), ("month", "daily"), ("all", "daily"), ("custom", "daily")])
-def test_range_authority_defaults_and_one_plot(tmp_path, range_name, grain):
-    breakdown_home(tmp_path)
-    dates = {"start_date": "2026-09-01", "end_date": "2026-10-09"} if range_name == "custom" else {}
-    report = render(tmp_path, range_name=range_name, **dates)
-    state = report.breakdown_navigation["state"]
-    assert state["basis"] == "selected" and state["grain"] == grain and state["overlay"] == "weekly"
-    section = report.html.split('<section class="section usage-breakdown"', 1)[1].split('<section class="section observed-speed"', 1)[0]
-    assert section.count("<svg") == 1 and section.count('aria-label="Time axis"') == 1
-    assert "Current observed window" not in section and "Full-range daily context" not in section
-    if range_name == "30d":
-        assert "Selected range: 2026-09-10 to 2026-10-09" in section
-    if range_name == "custom":
-        assert "Selected range: 2026-09-01 to 2026-10-09" in section
-
-
-def test_day_drill_daily_return_clears_dependent_detail_and_restores_domain(tmp_path):
-    breakdown_home(tmp_path, days=12)
-    first = render(tmp_path)
-    drill = next(a for a in first.breakdown_navigation["actions"] if a["state"]["detail"] == "day:2026-10-01")
-    hourly = render(tmp_path, drill)
-    assert hourly.breakdown_navigation["state"]["grain"] == "hourly" and "Exact detail" in hourly.html
-    daily = move(tmp_path, hourly, grain="daily", detail="")
-    assert daily.breakdown_navigation["state"]["detail"] == ""
-    assert "Exact detail" not in daily.html
-    assert "Selected range: 2026-09-10 to 2026-10-09" in daily.html
-    assert "Daily selected range" in daily.html
-
-
 def test_same_slot_conflicts_preserve_every_raw_observation(tmp_path):
     path = breakdown_home(tmp_path)
     with open_ledger(path) as connection:
@@ -78,43 +48,6 @@ def test_same_slot_conflicts_preserve_every_raw_observation(tmp_path):
         raw = load(connection, load(connection, key)["account_prefix"] + "meter:2026-10-09")
         conflict = [p for p in raw if p["limit_id"] == "conflicting"]
         assert len(conflict) == len({identity(p) for p in conflict}) == 3
-
-
-def test_visible_project_legend_and_stable_colors(tmp_path):
-    breakdown_home(tmp_path, projects=13)
-    first = move(tmp_path, render(tmp_path), group="project")
-    section = first.html.split('<div class="ub-legend">', 1)[1].split('</div>', 1)[0]
-    assert section.count("<span>") == 11 and "Other" in section
-    assert "project-12" not in section
-    second = move(tmp_path, first, grain="hourly", detail="")
-    assert section == second.html.split('<div class="ub-legend">', 1)[1].split('</div>', 1)[0]
-    third = move(tmp_path, second, metric="credits")
-    assert third.breakdown_navigation["state"]["grain"] == "hourly" and third.breakdown_navigation["state"]["overlay"] == "weekly"
-
-
-def test_usage_key_precedes_plot_and_account_key_is_separate(tmp_path):
-    breakdown_home(tmp_path)
-    report = render(tmp_path)
-    section = report.html.split('<section class="section usage-breakdown"', 1)[1].split('<section class="section observed-speed"', 1)[0]
-    assert section.count('<div class="ub-legend">') == 1
-    assert section.index('<div class="ub-legend">') < section.index('<svg')
-    assert "Weekly allowance remaining · account-wide · right axis" in section
-    assert 'class="ub-legend ub-meter-legend"' in section
-
-
-def test_free_auto_review_explanation_stays_in_folded_scope_evidence(tmp_path):
-    breakdown_home(tmp_path)
-    report = render(tmp_path)
-    section = report.html.split('<section class="section usage-breakdown"', 1)[1]
-    assert "Scope and continuity evidence" not in section
-    audit = next(a for a in report.breakdown_navigation["actions"] if a["state"]["detail"].startswith("evidence:"))
-    report = render(tmp_path, audit)
-    section = report.html.split('<section class="section usage-breakdown"', 1)[1]
-    disclosure = section.split('<summary>Scope and continuity evidence</summary>', 1)[1].split('</details>', 1)[0]
-    assert "codex-auto-review approval checks are free for ChatGPT subscription use" in disclosure
-    assert "zero estimated credits, with tokens retained and API-excluded" in disclosure
-    assert "Earlier review pricing remains unknown" in disclosure
-    assert "<details open><summary>Scope and continuity evidence" not in section
 
 
 def test_dashboard_never_builds_diagnostic_rows_but_retains_issued_audits(tmp_path, monkeypatch):

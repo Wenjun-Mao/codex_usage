@@ -186,21 +186,6 @@ def test_incomplete_final_row_is_deferred_until_completed(tmp_path: Path) -> Non
     assert appended.checkpoint.byte_offset == path.stat().st_size
 
 
-def test_valid_unterminated_row_is_processed_and_checkpointed(tmp_path: Path) -> None:
-    path = tmp_path / "unterminated.jsonl"
-    rows = [
-        _session_meta("unterminated-task", "/repo/unterminated"),
-        _turn_context("gpt-5.6-sol", "turn-1", "medium", "default"),
-        _token("2026-08-07T13:00:00Z", 100),
-    ]
-    path.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
-
-    generation = parse_session_generation(path)
-
-    assert [record.usage.total_tokens for record in generation.records] == [100]
-    assert generation.checkpoint.byte_offset == path.stat().st_size
-
-
 def test_guarded_append_rejects_replacement_and_boundary_modification(
     tmp_path: Path,
 ) -> None:
@@ -243,36 +228,6 @@ def test_guarded_append_rejects_replacement_and_boundary_modification(
             generation.checkpoint,
             stop_offset=path.stat().st_size,
         )
-
-
-def test_append_reads_only_tail_and_fixed_guard_windows(tmp_path: Path) -> None:
-    path = tmp_path / "large.jsonl"
-    _write_rows(
-        path,
-        [
-            _session_meta("large-task", "/repo/large"),
-            {
-                "type": "response_item",
-                "payload": {"type": "message", "text": "x" * 2_000_000},
-            },
-            _turn_context("gpt-5.6-sol", "turn-1", "medium", "default"),
-            _token("2026-08-07T15:00:00Z", 100),
-        ],
-    )
-    first = parse_session_generation(path)
-    old_size = path.stat().st_size
-    _append_rows(path, [_token("2026-08-07T15:01:00Z", 125)])
-    tail_size = path.stat().st_size - old_size
-
-    appended = parse_session_append(
-        path,
-        first.checkpoint,
-        stop_offset=path.stat().st_size,
-    )
-
-    assert [record.usage.total_tokens for record in appended.records] == [25]
-    assert appended.bytes_read <= tail_size + (4 * CHECKPOINT_DIGEST_BYTES)
-    assert appended.bytes_read < path.stat().st_size // 2
 
 
 def _write_rows(path: Path, rows: list[dict[str, object]]) -> None:

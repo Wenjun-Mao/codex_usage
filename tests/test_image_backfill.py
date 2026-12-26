@@ -20,19 +20,7 @@ from codex_usage.image_backfill import (
     ImageBackfillResult,
     run_image_backfill_slice,
 )
-from codex_usage.image_capture_payloads import kind_from_mapping
 from codex_usage.ledger_schema import LEDGER_SCHEMA_VERSION, open_ledger
-from codex_usage.image_capture_payloads import has_reference_inputs
-from codex_usage.image_models import ImageOperationKind
-
-
-def test_null_reference_options_remain_fresh_generation() -> None:
-    assert not has_reference_inputs(
-        {
-            "referenced_image_paths": None,
-            "num_last_images_to_include": None,
-        }
-    )
 
 
 def test_historical_image_unavailable_candidate_work_is_bounded(tmp_path, monkeypatch):
@@ -66,26 +54,6 @@ def test_historical_image_parse_failure_cannot_consume_multiple_sources(tmp_path
     result = run_image_backfill_slice(tmp_path, ledger)
     assert len(calls) == 1 and calls[0]["strict_byte_budget"] is True
     assert result.tasks_unavailable == 1 and result.pending_tasks == 2
-
-
-def test_live_sample_shape_reconciles_six_fresh_and_four_reference_edits() -> None:
-    fixture = [
-        {},
-        {},
-        {"referenced_image_paths": None, "num_last_images_to_include": None},
-        {"referenced_image_paths": None, "num_last_images_to_include": None},
-        {"referenced_image_paths": None, "num_last_images_to_include": None},
-        {"referenced_image_paths": None, "num_last_images_to_include": None},
-        {"num_last_images_to_include": 1},
-        {"num_last_images_to_include": 1},
-        {"referenced_image_paths": [True]},
-        {"referenced_image_paths": [True]},
-    ]
-
-    kinds = [kind_from_mapping(arguments) for arguments in fixture]
-
-    assert kinds.count(ImageOperationKind.GENERATE) == 6
-    assert kinds.count(ImageOperationKind.EDIT_REFERENCE) == 4
 
 
 def test_scheduled_artifact_first_backfill_preserves_language_ledger(

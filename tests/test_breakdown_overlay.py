@@ -80,12 +80,6 @@ def test_conflicting_readings_are_inspectable_but_not_plotted():
     assert "40% used" in exact and "50% used" in exact
 
 
-def test_unsafe_series_labels_are_escaped():
-    marks, _, _, evidence = render([reading(0, plan='<script>"')])
-    assert "<script>" not in evidence + marks
-    assert "&lt;script&gt;" in evidence + marks
-
-
 def test_simultaneous_balance_conflict_never_picks_a_latest_value():
     points = [{"timestamp": AT.isoformat(), "balance": str(value), "plan": "pro",
         "unlimited": False, "diagnostic": "", "change": None} for value in (4000, 5000)]

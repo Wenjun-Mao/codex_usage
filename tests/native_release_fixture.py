@@ -37,6 +37,7 @@ def native_cases(target):
             "interrupted::pristine_wal_cannot_replace_an_adopted_ledger",
             "interrupted::hard_linked_pending_receipt_is_never_trusted_or_unlinked",
             "every_non_report_table_refuses_all_legacy_dml_even_without_rows",
+            *sorted(load_tool("release.native_tests").workspace_additions(target)),
             *(f"fixture_{i}" for i in range(370))]),
         "marketplace": results(["identity_is_build_and_selector_only",
             "absent_feature_invalid_selectors_and_forgotten_markers_never_adopt",

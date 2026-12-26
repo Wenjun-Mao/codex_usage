@@ -9,7 +9,7 @@ mod totals;
 mod usage;
 
 pub use activity::{Task, Tasks, export, tasks};
-pub use economics::{Coverage, Economics, Metrics};
+pub use economics::{CostSum, Coverage, Economics, Metrics};
 pub use lineage::{Project, Transition, contexts, transitions};
 pub use scan::{Event, visit};
 pub use selection::{

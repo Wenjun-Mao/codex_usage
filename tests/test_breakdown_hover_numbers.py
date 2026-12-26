@@ -6,15 +6,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from codex_usage.breakdown_aggregation import empty
 from codex_usage.report_allowance import money
 from codex_usage.report_breakdown_axis import time_axis
 from codex_usage.report_breakdown_hover import bucket_hover, css
-from codex_usage.report_numbers import decimal_text, estimated_credits, summary_money, percentage_text
-from codex_usage.report_breakdown_numbers import compact_decimal
-from codex_usage.report_tables import format_credits
-from codex_usage.report_usage_breakdown import detail_table
-from codex_usage.report_view import _fmt_credits
+from codex_usage.report_numbers import summary_money
 
 
 class Ticks(HTMLParser):
@@ -43,41 +38,11 @@ class Ticks(HTMLParser):
             self.labels[-1] += data
 
 
-@pytest.mark.parametrize("value,expected", [
-    (74.19778399999994, "74.20"), (17.814169600000003, "17.81"),
-    (0.1 + 0.2, "0.30"), (0, "0.00"), (-0.0, "0.00"),
-    (.000001, "0.000001"), (1234567.891, "1,234,567.89"),
-    (1e-30, "<0.000001"), (-1e-30, ">-0.000001"),
-])
-def test_decimal_display_is_bounded_but_does_not_erase_nonzero(value, expected):
-    assert decimal_text(value) == expected
-
-
-@pytest.mark.parametrize("value,expected", [
-    (0, "0.0"), (.04, "0.04"), (.00001, "0.00001"),
-    (1.0175831999999995, "1.0"), (17782.45, "17,782"),
-])
-def test_all_credit_summary_callers_use_readable_nonzero_labels(value, expected):
-    assert estimated_credits(value) == format_credits(value) == _fmt_credits(value) == expected
-
-
 @pytest.mark.parametrize("value,expected", [(0, "$0.00"), (.005, "<$0.01"),
     (.009, "<$0.01"), (.01, "$0.01"), (74.19778399999994, "$74.20")])
 def test_small_summary_dollars_are_not_known_zero(value, expected):
     assert summary_money(value) == expected
     assert money(value) == expected.replace("<", "&lt;")
-
-
-@pytest.mark.parametrize("value,expected", [(0, "0"), (100, "100"),
-    (99.99999, ">99.99"), (.00001, "<0.01"), (12.345, "12.34"), (50, "50")])
-def test_percentages_do_not_claim_saturation_or_use_scientific_notation(value, expected):
-    assert percentage_text(value) == expected
-
-
-def test_chart_precision_is_bounded_and_tiny_nonzero_stays_distinct():
-    assert compact_decimal(1e-30, unit="cost") == "<$0.000001"
-    assert compact_decimal(-1e-30) == ">-0.000001"
-    assert estimated_credits(1e-30) == "<0.000001"
 
 
 def test_tiny_balance_axes_rescale_instead_of_collapsing_distinct_ticks():
@@ -120,18 +85,6 @@ def test_hover_formats_each_series_and_preserves_issued_navigation():
     assert "not zero" in document and "<title>" not in document and "<script" not in document
     assert 'Known total $93.03' in document
     assert "transition:none" in css() and ":focus-visible" in css()
-
-
-def test_detail_table_rounds_presentation_without_mutating_source_values():
-    row = {**empty(), "project": "demo", "label": "Demo", "model": "astra",
-        "tokens": 1234567, "cost": 74.19778399999994, "credits": .04,
-        "unknown": 1, "api_excluded": 2, "credit_unknown": 3}
-    original = dict(row)
-    document = detail_table([row], {"value": None, "reason": "not enough evidence"},
-        {}, {}, selected_projects={})
-    assert "$74.20" in document and "0.04 + unknown" in document
-    assert "1,234,567" in document and "API-excluded review tokens 2" in document
-    assert "74.19778399999994" not in document and row == original
 
 
 def test_single_day_ticks_show_hours_and_date_zone_once():

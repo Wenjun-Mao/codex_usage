@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from native_release_fixture import platform_evidence
+from native_release_fixture import native_cases, platform_evidence
 from qualification_fixture import FixtureAPI, archives, package_bytes, policy, producer, zip_bytes
 from release_tooling_support import load_tool
 
@@ -48,6 +48,35 @@ def test_interleaved_native_output_cannot_pass_as_a_complete_test():
         check.summarize(raw, "upgrade", "darwin-arm64")
     assert "private" not in str(exc.value)
     assert check.summarize(f"test {name} ... ok\n{summary}\n", "upgrade", "darwin-arm64")["passed"] == 1
+
+
+@pytest.mark.parametrize("target", ["darwin-arm64", "win32-x64"])
+def test_mapped_rust_cases_must_pass_once_by_name(target):
+    check = load_tool("release.native_tests")
+    raw = native_cases(target)["runs"]["workspace"]
+    check.summarize(raw, "workspace", target)
+    manifest = json.loads((policy.ROOT / "scripts/verification/rust-retirement.json").read_text())
+    name = manifest["removed"][0][2][0]
+    case = f"test {name} ... ok"
+    # Keep every summary consistent and well over the previous minimum.
+    for invalid in (raw.replace(case, "test unrelated ... ok"),
+                    raw.replace("test fixture_0 ... ok", case),
+                    raw.replace(case, f"test {name} ... ignored, optional\ntest unrelated ... ok")
+                       .replace("0 ignored;", "1 ignored;")):
+        with pytest.raises(ValueError, match=f"replacement cases.*{name}"):
+            check.summarize(invalid, "workspace", target)
+
+
+def test_qualify_workspace_includes_production_migration_features():
+    runner = load_tool("qualify_rust")
+    assert runner.WORKSPACE_FLAGS == [
+        "--workspace", "--features", "usage-fleet/managed-export,usage-web/private-dashboard"]
+    check = load_tool("release.native_tests")
+    for target in policy.TARGETS:
+        required = check.workspace_additions(target)
+        assert "managed_export::tests::migration_requires_the_original_sealed_receipt" in required
+        assert "retry_direct_conflict_and_large_bounded_results" in required
+        assert ("installation_and_path_checks_fail_closed" in required) == (target == "darwin-arm64")
 
 
 @pytest.mark.parametrize("attribute", ["commands", "reports", "exports", "failed", "cases"])
@@ -169,6 +198,8 @@ def test_release_build_selects_locked_agent_and_static_windows_crt(monkeypatch):
 def test_native_compilation_assets_are_in_the_trusted_contract():
     files = set(policy.contract_files())
     assert {"native/Cargo.toml", "native/Cargo.lock", "native/crates/account/data/rates.json",
+            "native/private-host/native-transport.cjs", "native/private-host/native-worker.cjs",
+            "scripts/verification/rust-retirement.json",
             "native/crates/ledger/src/schema7.json", "native/crates/dashboard/styles/base.css",
             "native/qualification/windows/desktop/evidence.py", "native/crates/ledger/tests/released_rollout.py",
             "scripts/build_native_agent.py", "scripts/qualify_rust.py", "extensions/vscode/src/extension.ts"} <= files

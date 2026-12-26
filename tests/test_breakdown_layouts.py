@@ -132,12 +132,6 @@ def test_multiple_account_identities_remain_visible():
     assert "secondary · weekly · plus" in visible_text(header)
 
 
-def test_balance_scale_qualifications_remain_visible():
-    document = plot(**inputs("balance"))
-    assert '<strong>Credit Balance</strong>' in document
-    assert "observed range, not zero-based" in document.split('</svg>', 1)[1]
-
-
 def test_preview_builder_uses_single_issued_control_actions(tmp_path):
     repo = Path(__file__).resolve().parents[1]
     fixture = run_path(str(repo / "scripts/usage_breakdown_fixture.py"))

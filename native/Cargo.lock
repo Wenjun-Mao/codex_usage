@@ -1380,6 +1380,7 @@ dependencies = [
  "tempfile",
  "usage-ledger",
  "usage-profile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1578,13 +1579,16 @@ dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "url",
  "usage-agent",
  "usage-dashboard",
+ "usage-fleet",
  "usage-ledger",
  "usage-profile",
  "usage-query",
