@@ -22,11 +22,38 @@ pub(crate) struct Writer {
     audit: Audit,
     archive: usage_ingest::ArchiveRecovery,
     images: Option<String>,
+    audio: Option<String>,
 }
 
 impl Writer {
     pub fn resume_images(&mut self, home: &Path, profile: &Profile) -> Result<bool> {
-        let Some(identity) = self.images.take() else {
+        Self::resume(&mut self.images, home, profile, |db| {
+            usage_signals::resume_images(db, home)
+        })
+    }
+
+    pub fn resume_audio(
+        &mut self,
+        home: &Path,
+        profile: &Profile,
+        budget: u64,
+        should_yield: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        Self::resume(&mut self.audio, home, profile, |db| {
+            if should_yield() {
+                return Ok(false);
+            }
+            usage_ingest::resume_audio(db, home, budget, should_yield)
+        })
+    }
+
+    fn resume(
+        pending: &mut Option<String>,
+        home: &Path,
+        profile: &Profile,
+        pass: impl FnOnce(&mut Connection) -> Result<bool>,
+    ) -> Result<bool> {
+        let Some(identity) = pending.take() else {
             return Ok(false);
         };
         profile.check_home(home)?;
@@ -42,10 +69,11 @@ impl Writer {
             usage_ledger::file_identity(&db)? == identity,
             "capture ledger replaced"
         );
-        if usage_signals::resume_images(&mut db, home)? {
-            self.images = Some(identity);
+        profile.check_home(home)?;
+        if pass(&mut db)? {
+            *pending = Some(identity);
         }
-        Ok(self.images.is_some())
+        Ok(pending.is_some())
     }
 }
 
@@ -158,6 +186,11 @@ impl<'a> Capture<'a> {
         self.step = "historical quota";
         usage_probe::recover(&mut db, &r.home)?;
         writer.images = pending_images.then(|| self.identity.clone());
+        // This is only an idle scheduling hint. Failure to establish it must
+        // not invalidate the foreground capture or start speculative work.
+        writer.audio = usage_ingest::audio_pending(&db)
+            .unwrap_or(false)
+            .then(|| self.identity.clone());
         self.more = self.stats["baseline_pending"].as_bool().unwrap_or(false);
         Ok(())
     }
@@ -217,6 +250,7 @@ impl<'a> Capture<'a> {
 
 pub fn run(path: &Path, r: &Request, guard: &Profile, writer: &mut Writer) -> Result<Value> {
     writer.images = None;
+    writer.audio = None;
     let started = Instant::now();
     let _refresh = usage_ledger::try_lock_refresh(path)?;
     let kind = r.body["request_kind"]
@@ -237,6 +271,9 @@ pub fn run(path: &Path, r: &Request, guard: &Profile, writer: &mut Writer) -> Re
     let mut reply = c.finish(path, result, started)?;
     if writer.images.is_some() {
         reply["image_backlog"] = json!(true);
+    }
+    if writer.audio.is_some() {
+        reply["audio_backlog"] = json!(true);
     }
     Ok(reply)
 }

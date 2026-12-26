@@ -1,4 +1,6 @@
 mod common;
+#[path = "audio/idle.rs"]
+mod idle;
 use common::*;
 use serde_json::{Value, json};
 

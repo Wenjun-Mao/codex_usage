@@ -1,4 +1,7 @@
+mod idle;
+
 use crate::{Backend, Request, error::Reply, settings::Settings, watcher::Dirty};
+use idle::Idle;
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -16,6 +19,7 @@ pub(crate) struct Agent {
     pub path: PathBuf,
     pub stopping: Arc<AtomicBool>,
     pub dirty: Dirty,
+    owner: Arc<usage_ledger::CollectorLock>,
     audit: Option<PathBuf>,
     state: Mutex<State>,
     work: Condvar,
@@ -26,6 +30,7 @@ struct State {
     settings: Settings,
     next: Option<Instant>,
     active: Option<Arc<Flight>>,
+    idle: Option<Idle>,
     completed: u64,
     manual: bool,
     last_wall: SystemTime,
@@ -99,12 +104,14 @@ impl Agent {
             next: settings.capture_interval_minutes.map(|_| Instant::now()),
             settings,
             active: Some(startup.clone()),
+            idle: None,
             completed: 0,
             manual: false,
             last_wall: SystemTime::now(),
         };
         let agent = Self {
-            maintenance: crate::maintenance::Maintenance::new(owner),
+            maintenance: crate::maintenance::Maintenance::new(owner.clone()),
+            owner,
             backend,
             home: state.settings.codex_home.clone(),
             path,
@@ -128,6 +135,9 @@ impl Agent {
 
     pub fn publish_settings(&self, settings: Settings) {
         let mut s = self.state();
+        if settings.capture_interval_minutes.is_none() || settings.codex_home != self.home {
+            s.idle = None;
+        }
         s.settings = settings;
         s.reset(Instant::now(), true);
         self.work.notify_one();
@@ -198,36 +208,11 @@ impl Agent {
     }
 
     pub fn worker(&self, once: bool) {
-        let mut backlog = false;
-        loop {
-            if backlog && !once {
-                backlog = self.idle_image_pass();
-                if backlog {
-                    continue;
-                }
-            }
-            let flight = {
-                let mut s = self
-                    .work
-                    .wait_while(self.state(), |s| s.active.is_none() && !self.stopped())
-                    .unwrap();
-                if self.stopped() {
-                    if let Some(job) = s.active.take() {
-                        job.complete(Reply::error(503, "collector stopping"))
-                    }
-                    return;
-                }
-                s.active.as_ref().unwrap().clone()
-            };
+        while let Some(flight) = self.wait_for_capture(once) {
             let mut reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.capture(flight.kind)
             }))
             .unwrap_or_else(|_| Reply::internal());
-            let pending = reply
-                .1
-                .as_object_mut()
-                .and_then(|m| m.remove("image_backlog"));
-            backlog = reply.0 == 200 && pending == Some(Value::Bool(true));
             // Ingestion commits staged replacements before later recovery
             // steps, including when a later step returns a failed capture.
             if reply.1["stats"]["rebuilt_files"].as_u64().unwrap_or(0) > 0 {
@@ -235,13 +220,17 @@ impl Agent {
             }
             // Only an explicit backend continuation is authoritative. Partial
             // coverage can include stale/missing files that will never advance.
-            let more = reply.0 == 200
-                && reply
-                    .1
-                    .as_object_mut()
-                    .and_then(|m| m.remove("baseline_pending"))
-                    == Some(Value::Bool(true));
+            let mut hint = |key: &str| {
+                let value = reply.1.as_object_mut().and_then(|m| m.remove(key));
+                reply.0 == 200 && value == Some(Value::Bool(true))
+            };
+            let more = hint("baseline_pending");
+            let images = hint("image_backlog");
+            let audio = hint("audio_backlog");
             let mut s = self.state();
+            if let Some(idle) = &mut s.idle {
+                idle.arm(Instant::now(), images, audio);
+            }
             if flight.kind != "baseline" || s.manual || reply.0 != 200 {
                 s.reset(Instant::now(), reply.0 == 200);
             }
@@ -257,33 +246,6 @@ impl Agent {
                 return;
             }
         }
-    }
-
-    // Keep the single capture worker available between bounded image passes.
-    // An incoming manual request gets its own capture, never a maintenance reply.
-    fn idle_image_pass(&self) -> bool {
-        let (state, timeout) = self
-            .work
-            .wait_timeout_while(self.state(), Duration::from_secs(3), |s| {
-                s.active.is_none()
-                    && s.settings.capture_interval_minutes.is_some()
-                    && !self.stopped()
-            })
-            .unwrap();
-        if !timeout.timed_out()
-            || state.active.is_some()
-            || self.stopped()
-            || state.settings.capture_interval_minutes.is_none()
-        {
-            return false;
-        }
-        drop(state);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.backend.resume_images(&self.home)
-        }));
-        let mut state = self.state();
-        state.completed = state.completed.wrapping_add(1);
-        matches!(result, Ok(Ok(true)))
     }
 
     fn capture(&self, kind: &str) -> Reply {
@@ -321,6 +283,7 @@ mod tests {
             settings,
             next: None,
             active: None,
+            idle: None,
             completed: 0,
             manual: false,
             last_wall: wall,

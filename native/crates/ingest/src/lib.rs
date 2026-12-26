@@ -19,6 +19,7 @@ mod retained;
 mod schedule;
 mod stage;
 pub use archive::ArchiveRecovery;
+pub use audio::{audio_pending, resume_audio};
 pub use inventory::SourceChanged;
 pub use schedule::CaptureLimits;
 mod state;
@@ -309,8 +310,12 @@ pub fn capture_scoped(
         }
     }
     let mut dimensions = Dimensions::default();
+    let mut audio_rotations = std::collections::BTreeMap::new();
     jobs.sort_by(|a, b| a.key.cmp(&b.key));
     for job in jobs {
+        if let Some(prev) = job.audio.prefix {
+            audio_rotations.insert(prev, job.generation);
+        }
         dimensions.materialize(&tx, job)?;
     }
     stage::verify_installs(&tx, &installed)?;
@@ -330,7 +335,14 @@ pub fn capture_scoped(
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    changed |= audio::recover(&tx, &old, &groups, &mut history, remaining)?;
+    changed |= audio::recover(
+        &tx,
+        &old,
+        &groups,
+        &mut history,
+        remaining,
+        &audio_rotations,
+    )?;
     stats.source_bytes_read = history.bytes;
     stats.baseline_pending |= invalidated
         .iter()

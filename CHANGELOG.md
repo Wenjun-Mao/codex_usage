@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 3.1.4 - 2026-12-25
+
+- Resume historical Sound recovery between scheduled captures. Short,
+  adaptive passes yield to new usage and resume after restart without
+  starting extra quota probes. Manual Only stays manual.
+- Skip blocks that cannot contain Sound receipts while preserving turn
+  ownership checks, existing estimates and deduplication.
+
 ## 3.1.3 - 2026-12-24
 
 - Track verified Sound generations and extensions separately from language

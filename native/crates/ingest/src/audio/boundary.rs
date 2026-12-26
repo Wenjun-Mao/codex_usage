@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pending {
     turn_hash: String,
+    #[serde(default)]
+    pub fragments_checked: bool,
     pub fact: Fact,
     pub project: i64,
 }
@@ -17,9 +19,14 @@ impl Pending {
     pub fn new(turn: &str, fact: Fact, project: i64) -> Self {
         Self {
             turn_hash: key(turn),
+            fragments_checked: true,
             fact,
             project,
         }
+    }
+
+    pub fn matches(&self, turn: &str) -> bool {
+        self.turn_hash == key(turn)
     }
 }
 
@@ -50,13 +57,19 @@ struct Payload {
 }
 
 impl Anchor {
-    pub fn observe(&mut self, row: &[u8]) {
+    pub fn observe(&mut self, row: &[u8], complete: bool) {
         static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
             r"session_meta|turn_context|task_started|task_complete|task_aborted|turn_aborted|\\u"
         ).unwrap()
         });
         if !MARKERS.is_match(row) {
+            return;
+        }
+        // A potential boundary longer than the overlap cannot prove that
+        // an earlier turn is still open. Marker-free fragments are inert.
+        if !complete {
+            *self = Self::Closed;
             return;
         }
         let Ok(row) = serde_json::from_slice::<Row>(row) else {
@@ -73,23 +86,15 @@ impl Anchor {
                 *self = p
                     .turn_id
                     .filter(|t| !t.is_empty())
-                    .map_or(Self::Closed, |t| Self::Open(key(&t)));
+                    .map_or(Self::Closed, Self::Open);
             }
             _ => {}
         }
     }
 
     pub fn matches(&self, turn: &str) -> Option<bool> {
-        self.accept(&key(turn))
-    }
-
-    pub fn pending(&self, p: &Pending) -> Option<bool> {
-        self.accept(&p.turn_hash)
-    }
-
-    fn accept(&self, digest: &str) -> Option<bool> {
         match self {
-            Self::Open(t) => Some(t == digest),
+            Self::Open(t) => Some(t == turn),
             Self::Closed => Some(false),
             Self::Unknown => None,
         }

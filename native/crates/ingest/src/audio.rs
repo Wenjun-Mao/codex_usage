@@ -2,8 +2,12 @@
 //! Staged replays carry only the allowlisted projection, not the MCP payload.
 mod boundary;
 mod coverage;
+mod idle;
 mod receipt;
 mod recovery;
+mod window;
+pub use idle::resume_audio;
+pub use recovery::audio_pending;
 
 use crate::{
     events::aliases,

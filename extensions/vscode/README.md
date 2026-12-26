@@ -181,8 +181,10 @@ durations and ambiguous or metered results get no estimate.
 
 After upgrading, **Capture Usage** can recover older Sound receipts and
 retry ImageGen gaps, including eligible compressed pages. With a schedule,
-the running collector can continue an active image scan in short idle passes.
-In Manual Only, further image recovery waits for another capture.
+the running collector continues image and Sound recovery in short idle
+passes. Sound recovery scans local session logs, not audio files, and
+yields to new captures. In Manual Only, further recovery waits for
+another capture.
 Saved files alone are not usage receipts.
 
 Historical image and speed recovery participate in startup, scheduled, and manual

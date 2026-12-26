@@ -19,6 +19,16 @@ pub struct Collector {
 }
 
 impl Collector {
+    fn idle(&self, pass: impl FnOnce(&mut capture::Writer) -> Result<bool>) -> Result<bool> {
+        let Ok(mut writer) = self.writer.try_lock() else {
+            return Ok(false);
+        };
+        // Catch inside the guard: a failed optional pass consumes its own
+        // grant, but must not poison the writer for all future captures.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pass(&mut writer)))
+            .unwrap_or(Ok(false))
+    }
+
     fn companion(&self, r: &Request) -> Result<Value> {
         let health = json!({"kind":"health"});
         let payload = if r.path == "/v1/companion/health" {
@@ -71,10 +81,23 @@ impl Collector {
 
 impl Backend for Collector {
     fn resume_images(&self, home: &Path) -> Result<bool> {
-        let Ok(mut writer) = self.writer.try_lock() else {
-            return Ok(false);
+        self.idle(|writer| writer.resume_images(home, &self.profile))
+    }
+
+    fn resume_audio(
+        &self,
+        home: &Path,
+        budget: u64,
+        should_yield: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        // A publication between a report's read and receipt registration
+        // would expire its scope. Retry after the active render finishes.
+        let _report = match self.reports.try_lock() {
+            Ok(lock) => lock,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(true),
+            Err(std::sync::TryLockError::Poisoned(_)) => return Ok(false),
         };
-        writer.resume_images(home, &self.profile)
+        self.idle(|writer| writer.resume_audio(home, &self.profile, budget, should_yield))
     }
 
     fn managed_rollout(&self) -> bool {
@@ -161,4 +184,20 @@ impl Backend for Collector {
     fn stop(&self) {
         self.storage.stop();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn idle_work_skips_a_busy_writer_and_cannot_poison_it() -> Result<()> {
+    let collector = Collector::default();
+    let report = collector.reports.lock().unwrap();
+    assert!(collector.resume_audio(Path::new("unused"), 8 << 20, &|| false)?);
+    drop(report);
+    assert!(!collector.resume_audio(Path::new("unused"), 8 << 20, &|| false)?);
+    let writer = collector.writer.lock().unwrap();
+    assert!(!collector.idle(|_| Ok(true))?);
+    drop(writer);
+    assert!(!collector.idle(|_| panic!("interrupted idle pass"))?);
+    assert!(collector.writer.try_lock().is_ok());
+    Ok(())
 }

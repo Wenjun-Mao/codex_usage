@@ -1,6 +1,9 @@
 #[path = "../../crates/ingest/tests/common/mod.rs"]
 mod common;
 
+#[cfg(feature = "marketplace")]
+mod idle;
+
 use super::{Audit, Capture, diagnostics, write_audit};
 use anyhow::{Context, Result, anyhow};
 use common::{Fixture, append, meta, setup, token};

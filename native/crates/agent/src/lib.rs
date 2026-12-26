@@ -12,7 +12,8 @@
 //! optional CLI `audit_path`. The backend owns audit production. Return
 //! `outcome: "success"` or a failed capture object. An explicit
 //! `baseline_pending: true` on success requests a further bounded slice; it
-//! is stripped from the public success payload. Never infer continuation
+//! is stripped from the public payload, as are `image_backlog` and
+//! `audio_backlog` for independent idle work. Never infer continuation
 //! from incomplete coverage alone. Capture-once stops after startup.
 use std::{
     collections::BTreeMap,
@@ -62,6 +63,17 @@ pub trait Backend: Send + Sync + 'static {
     /// Continue a proven image backlog between automatic captures. The same
     /// worker serializes this with capture, never with an external HTTP route.
     fn resume_images(&self, _home: &Path) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Spend at most `budget` bytes on Sound recovery. Poll `should_yield`
+    /// between chunks and return true only for a runnable continuation.
+    fn resume_audio(
+        &self,
+        _home: &Path,
+        _budget: u64,
+        _should_yield: &dyn Fn() -> bool,
+    ) -> Result<bool> {
         Ok(false)
     }
 

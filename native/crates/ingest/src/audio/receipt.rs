@@ -9,9 +9,13 @@ use std::sync::LazyLock;
 // This is only a cheap rejection test. Escaped strings still go through the
 // typed decoder; neither matching text nor a filename proves a Sound call.
 pub(super) fn possible(row: &[u8]) -> bool {
+    row.len() <= 512 * 1024 && has_marker(row)
+}
+
+pub(super) fn has_marker(block: &[u8]) -> bool {
     static MARKER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"connector_openai_audiogen|\\u").unwrap());
-    row.len() <= 512 * 1024 && MARKER.is_match(row)
+    MARKER.is_match(block)
 }
 
 #[derive(Deserialize)]

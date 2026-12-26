@@ -53,7 +53,17 @@ pub struct Saved {
 pub type Catalog = HashMap<String, Saved>;
 
 pub fn load(db: &Connection) -> Result<Catalog> {
-    let mut q = db.prepare(
+    load_entries(db, None)
+}
+
+/// Idle work must not deserialize every unrelated historical checkpoint or
+/// repair a foreign receipt. Only the foreground inventory may do the latter.
+pub(crate) fn selected(db: &Connection, key: &str) -> Result<Option<Saved>> {
+    Ok(load_entries(db, Some(key))?.remove(key))
+}
+
+fn load_entries(db: &Connection, selected: Option<&str>) -> Result<Catalog> {
+    let mut sql = String::from(
         "select f.file_key, f.path, f.size_bytes, f.mtime_ns, f.is_missing, coalesce(f.error,''),
          coalesce(p.session_id,''), coalesce(p.byte_offset,0), coalesce(p.head_sha256,''),
          coalesce(p.boundary_sha256,''),
@@ -73,8 +83,15 @@ pub fn load(db: &Connection) -> Result<Catalog> {
          left join schema_meta pending on pending.key='history-invalidation-pending:'||f.file_key
          left join schema_meta legacy on legacy.key='native-upgrade:'||f.file_key
          left join schema_meta proof on proof.key=?||f.file_key",
-    )?;
-    let mut rows = q.query([RECEIPT])?;
+    );
+    if selected.is_some() {
+        sql.push_str(" where f.file_key=?2");
+    }
+    let mut q = db.prepare_cached(&sql)?;
+    let mut rows = match selected {
+        Some(key) => q.query([RECEIPT, key])?,
+        None => q.query([RECEIPT])?,
+    };
     let mut all = HashMap::new();
     while let Some(r) = rows.next()? {
         let key: String = r.get(0)?;
@@ -199,7 +216,8 @@ pub fn load(db: &Connection) -> Result<Catalog> {
             && receipt.offset == saved.guards.offset
             && receipt.state_digest != saved.digest
         {
-            if !saved.pending
+            if selected.is_none()
+                && !saved.pending
                 && !saved.protected
                 && crate::handoff::repaired(db, key, saved, receipt)?
             {

@@ -55,3 +55,26 @@ turn. Progress survives restart. Historical coverage is not guaranteed;
 unavailable, ambiguous or skipped history is not a zero-cost observation.
 Image recovery is independent: verified compressed history can restore
 completion evidence, but a saved PNG can only nominate an owner for review.
+
+### Scheduled recovery in 3.1.4
+
+Keep the foreground byte limit. A successful scheduled-mode capture may
+also grant idle work to the same collector, home and ledger. Resume the
+committed reverse cursor in 8 to 64 MiB passes, adapting the budget and
+pause to elapsed time. Recheck capture priority between blocks of at most
+8 MiB. A pass neither runs an account probe nor records a new capture.
+Manual Only and one-shot runs do not schedule idle work.
+
+The cursor counts session-log bytes, not audio bytes. Modification time
+selects candidate files; an individual row timestamp is not a safe stop
+point in an out-of-order log. Skip decoding a block only when it cannot
+contain a receipt and no turn opener is outstanding. Check both fragments
+of a split boundary and recheck any 3.1.3 deferred matches lacking that
+proof. Reconfirm the unique project when resolving a deferred turn.
+Do not persist the raw turn ID or a fragment of the source.
+
+An interrupted pass rolls back together with its cursor. A changing source
+cannot consume another source's grant or publish an unchecked receipt.
+Only a verified foreground rotation can transfer pending prefix recovery.
+Publishing audio yields to an active report; moving the cursor alone does
+not invalidate the displayed ledger revision.
