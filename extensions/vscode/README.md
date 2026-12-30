@@ -84,6 +84,16 @@ Standard credits are zero and they do not add uncertainty to allowance valuation
 They remain API-excluded because OpenAI has not published a USD API rate for this
 model. Earlier unknown prices and ordinary model-based code reviews are unchanged.
 
+## Mac Restarts
+
+On local APFS, start the updated collector once while the existing ledger
+is still recognized. After updating, close and reopen VS Code when your
+work is saved and check that **Capture Usage** succeeds. This lets version
+3.1.5 recognize the same ledger if macOS renumbers the disk on a later boot.
+If the previous collector already reports a replaced ledger, preserve the
+entire `.codex-usage` directory and contact support. Do not reset local data
+or edit the receipt.
+
 ## Upgrading From 2.x
 
 Close older VS Code windows first. If you have a registered background

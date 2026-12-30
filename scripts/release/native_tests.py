@@ -118,7 +118,16 @@ def workspace_additions(target):
         "managed_export::tests::a_stale_shared_index_must_not_be_repaired_or_hide_wal_commits",
     })
     if target == "darwin-arm64":
+        required.update("rollout::receipt::volume::tests::" + case for case in (
+            "existing_receipt_enrolls_only_under_a_matching_writer",
+            "remount_preserves_the_original_receipts_and_does_not_authorize_detached_work",
+            "remount_never_repairs_an_active_directory_receipt_or_unfences_the_file",
+            "missing_or_corrupt_pin_never_authorizes_a_new_mount",
+            "matching_device_and_inode_still_require_the_original_volume_and_birth_time",
+            "pending_remount_requires_unchanged_evidence_before_activation",
+        ))
         required.update({
+            "a_changed_device_invalidates_snapshot_reuse_even_with_identical_ledger_facts",
             "installation_and_path_checks_fail_closed",
             "live_reader_requires_adoption_and_keeps_detached_snapshot_usable",
             "recovery_only_updates_invalidate_the_detached_snapshot",

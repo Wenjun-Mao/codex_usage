@@ -10,6 +10,7 @@ CHANGELOGS = (ROOT / "CHANGELOG.md", ROOT / "extensions/vscode/CHANGELOG.md")
 SUPPORT_DOCS = (ROOT / "SUPPORT.md", ROOT / "extensions/vscode/SUPPORT.md")
 
 ROOT_RELEASE_DATES = {
+    "3.1.5": "2026-12-30",
     "3.1.4": "2026-12-25",
     "3.1.3": "2026-12-24",
     "3.1.2": "2026-12-19",
@@ -133,6 +134,7 @@ ROOT_RELEASE_DATES = {
     "0.1.0": "2026-05-19",
 }
 EXTENSION_RELEASE_VERSIONS = (
+    "3.1.5",
     "3.1.4",
     "3.1.3",
     "3.1.2",

@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path, sync::Arc};
 use uuid::Uuid;
 
+#[cfg(target_os = "macos")]
+mod volume;
+
 pub const ROLLOUT_RECEIPT: &str = "usage-ledger.sqlite3.native-v3.json";
 const LIMIT: u32 = 4096;
 
@@ -80,7 +83,19 @@ impl Binding {
     }
 
     pub(super) fn detached(&self, db: &Connection) -> Result<bool> {
-        Ok(self.identity != file_identity(db)?)
+        let opened = file_identity(db)?;
+        // A remounted original must never qualify as a disposable fleet or
+        // report copy, even if its directory receipt or volume pin is missing.
+        #[cfg(target_os = "macos")]
+        if volume::same_number(&self.identity, &opened)? {
+            return Ok(false);
+        }
+        Ok(self.identity != opened)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn pin_volume(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        volume::enroll(tx, &self.identity, &self.encoded()?)
     }
 
     pub(super) fn authorize(self: &Arc<Self>, db: &Connection) -> Result<()> {
@@ -95,11 +110,12 @@ impl Binding {
         pending: bool,
         hash_contents: bool,
     ) -> Result<()> {
-        ensure!(
-            file_identity(db)? == self.identity,
-            "adopted ledger replaced"
-        );
         let raw = self.encoded()?;
+        #[cfg(target_os = "macos")]
+        let matches = volume::matches(db, &self.identity, &raw)?;
+        #[cfg(not(target_os = "macos"))]
+        let matches = file_identity(db)? == self.identity;
+        ensure!(matches, "adopted ledger replaced");
         let key = if pending { PENDING } else { ACTIVE };
         let current = revision(db)?;
         ensure!(

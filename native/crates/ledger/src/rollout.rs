@@ -217,6 +217,10 @@ pub(super) fn startup(
         contract::install(&tx, &binding.encoded()?)?;
         (binding, true)
     };
+    // Record continuity only under the managed writer's original adoption
+    // checks, atomically with startup (including a first, pending adoption).
+    #[cfg(target_os = "macos")]
+    binding.pin_volume(&tx)?;
     crate::audio::attach(&tx)?;
     tracking::prepare(&tx, &Catalog::read(&tx)?)?;
     binding.check(&tx, path, pending, false)?;

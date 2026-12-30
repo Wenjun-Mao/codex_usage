@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 3.1.5 - 2026-12-30
+
+- Keep capturing on macOS when a reboot changes the disk number of the
+  same local APFS volume. Start the updated collector once before rebooting
+  so it can verify and remember the existing ledger.
+- Continue to refuse a replaced ledger or missing evidence. If the disk
+  number changed before this update, keep your data and seek recovery
+  help instead of resetting it.
+
 ## 3.1.4 - 2026-12-25
 
 - Resume historical Sound recovery between scheduled captures. Short,

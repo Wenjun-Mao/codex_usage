@@ -74,6 +74,29 @@ WAL before use, keeps the original guards in the published report copy and
 does not grant accounting authority to ordinary snapshot opens. This does
 not make an unmodified Python fleet importer a compatible writer.
 
+## macOS remounts
+
+For builds with [ADR 0079](../../../docs/adr/0079-macos-ledger-volume-identity.md),
+qualify and upgrade the private snapshot reader and any managed exporters
+on that Mac **before** the collector. Start the managed collector once
+while the original device number and inode match. On local APFS it adds
+the protected `macos_apfs_identity_v1` pin without changing the v1 receipts,
+schema or usage revision. Read-only startup does not enroll a ledger.
+
+After a device number change, verify a normal capture and a new private
+snapshot, then verify unchanged snapshot reuse. Older builds may refuse
+the remounted file even though the receipts are unchanged. If the
+original device already changed before enrollment or the evidence does
+not match, stop and preserve the state as below. Do not edit the receipt,
+drop the pin, reset, or rely on the inode alone.
+
+To qualify on macOS, use a disposable local APFS volume and synthetic
+profiles. Exercise both fresh and existing adopted ledgers. Enroll on the
+original mount, remount with a different device number, and verify both
+the managed writer and private reader. Verify that an unenrolled ledger
+cannot cross that boundary and that a copy on a different volume is
+refused even if its device number and inode match the old receipt.
+
 ## Recovery
 
 Stop and confirm exit of the owner. Preserve the entire current private

@@ -78,6 +78,16 @@ reopening, capture resumes against the same ledger. Quota snapshots missed while
 VS Code is closed may be impossible to reconstruct later; inspect the report's
 observation timestamps before treating a quota history as continuous.
 
+## Mac Restarts
+
+On local APFS, start the updated collector once while the existing ledger
+is still recognized. After updating, close and reopen VS Code when your
+work is saved and check that **Capture Usage** succeeds. This lets version
+3.1.5 recognize the same ledger if macOS renumbers the disk on a later boot.
+If the previous collector already reports a replaced ledger, preserve the
+entire `.codex-usage` directory and contact support. Do not reset local data
+or edit the receipt.
+
 ## Upgrading From 2.x
 
 Close older VS Code windows first. If you have a registered background

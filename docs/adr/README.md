@@ -92,3 +92,4 @@ The independent image-generation accounting and bounded historical-recovery cont
 - [0076: Retire Task Transfer](0076-retire-task-transfer.md)
 - [0077: Sound Receipts and Output Estimates](0077-sound-receipts.md)
 - [0078: Private Rust Readers And Test Handoff](0078-private-rust-and-test-handoff.md)
+- [0079: Managed Ledger Identity Across macOS Remounts](0079-macos-ledger-volume-identity.md)

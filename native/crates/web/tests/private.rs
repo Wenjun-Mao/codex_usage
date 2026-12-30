@@ -111,6 +111,29 @@ impl Fixture {
 }
 
 #[test]
+fn a_changed_device_invalidates_snapshot_reuse_even_with_identical_ledger_facts() -> Result<()> {
+    let f = Fixture::install()?;
+    let owner = f.lock()?;
+    let (_db, _refresh) = owner.startup_managed()?;
+    let first = f.request(json!({"operation":"backup","generation":MAC}))?;
+    let current = &first["signature"];
+    assert_eq!(current.as_array().unwrap().len(), 5);
+    let mut prior = current.clone();
+    prior[0] = json!(current[0].as_u64().unwrap() ^ 1);
+
+    let backup = |signature: &Value| {
+        f.request(json!({"operation":"backup","generation":NEXT,"prior":signature}))
+    };
+    let snapshot = f.host.join("state").join(NEXT).join(".codex-usage");
+    assert_eq!(backup(current)?["unchanged"], true);
+    assert!(!snapshot.exists());
+    assert_eq!(backup(&prior)?["signature"], *current);
+    let copy = open_reader(&snapshot.join(FILE))?;
+    assert_eq!(usage_ledger::revision(&copy)?, current[2].as_i64().unwrap());
+    Ok(())
+}
+
+#[test]
 fn live_reader_requires_adoption_and_keeps_detached_snapshot_usable() -> Result<()> {
     let f = Fixture::install()?;
     let copy = json!({"operation":"backup","generation":MAC});

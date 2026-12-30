@@ -77,6 +77,10 @@ def test_qualify_workspace_includes_production_migration_features():
         assert "managed_export::tests::migration_requires_the_original_sealed_receipt" in required
         assert "retry_direct_conflict_and_large_bounded_results" in required
         assert ("installation_and_path_checks_fail_closed" in required) == (target == "darwin-arm64")
+        pins = {name for name in required if name.startswith("rollout::receipt::volume::tests::")}
+        assert len(pins) == (6 if target == "darwin-arm64" else 0)
+        reuse = "a_changed_device_invalidates_snapshot_reuse_even_with_identical_ledger_facts"
+        assert (reuse in required) == (target == "darwin-arm64")
 
 
 @pytest.mark.parametrize("attribute", ["commands", "reports", "exports", "failed", "cases"])
