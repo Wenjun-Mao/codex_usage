@@ -1,8 +1,8 @@
 # VSIX Releases
 
-Current verified release: [3.1.4 receipt](release/2026-12-25-3.1.4-published.md).
+Current verified release: [3.1.5 receipt](release/2026-12-30-3.1.5-published.md).
 
-Codex Usage 3.1.4 ships only the macOS Apple Silicon and Windows x64 VS Code
+Codex Usage 3.1.5 ships only the macOS Apple Silicon and Windows x64 VS Code
 Companion packages. Each VSIX contains exactly one matching, bundled Rust
 collector. The extension does not require the former Tauri app, Python, `uv`,
 or a source checkout on the user's machine.
