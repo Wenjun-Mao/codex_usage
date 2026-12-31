@@ -103,8 +103,14 @@ async function retire(child) {
   clearTimeout(timer);
 }
 
+export function createReportRoot(parent = windows ? tmpdir() : "/tmp") {
+  // Rust checks children against the OS-resolved sandbox prefix. On Windows
+  // non-native realpath can retain an 8.3 alias or the caller's casing.
+  return fs.mkdtempSync(join(fs.realpathSync.native(parent), "cu-report-"));
+}
+
 export async function profiles(scenario, timezone, run, packaged) {
-  const root = fs.realpathSync(fs.mkdtempSync(join(windows ? tmpdir() : "/tmp", "cu-report-")));
+  const root = createReportRoot();
   const children = [];
   async function start(exe, args, env, stdio) {
     const child = spawn(exe, args, { cwd: root, env, stdio });
