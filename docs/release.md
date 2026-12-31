@@ -1,8 +1,8 @@
 # VSIX Releases
 
-Current verified release: [3.1.5 receipt](release/2026-12-30-3.1.5-published.md).
+Current verified release: [3.2.0 receipt](release/2026-12-31-3.2.0-published.md).
 
-Codex Usage 3.1.5 ships only the macOS Apple Silicon and Windows x64 VS Code
+Codex Usage 3.2.0 ships only the macOS Apple Silicon and Windows x64 VS Code
 Companion packages. Each VSIX contains exactly one matching, bundled Rust
 collector. The extension does not require the former Tauri app, Python, `uv`,
 or a source checkout on the user's machine.
@@ -12,9 +12,9 @@ starting the new collector on a 2.x ledger. The
 [native release gates](../native/qualification/release.md) include a
 [Windows desktop journey](../native/qualification/windows/desktop/README.md).
 The 3.0.0 generated receipt retains a legacy Windows coverage note.
-For this version, [hosted qualification](https://github.com/Wenjun-Mao/codex_usage/actions/runs/50374885015)
-verified two real Capture Usage clicks in VS Code on Windows x64, including
-a restart. This was a hosted runner, not a user's interactive desktop.
+The current receipt links to the qualification run that verified two real
+Capture Usage clicks in VS Code on Windows x64, including a restart.
+This was a hosted runner, not a user's interactive desktop.
 
 ## 2.13.4 Theme Presentation
 
