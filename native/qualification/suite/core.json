@@ -38,6 +38,7 @@
   "native/qualification/suite/core/evidence.test.mjs": [
     "JUnit, collector events and final runner summaries must describe the same named executions",
     "each visual gate rejects missing or substituted cases and warm work regressions",
+    "libtest slow notices require a later named success within the same suite",
     "native runtime, checkpoint, adoption, process and desktop proofs stay bound to the Windows VSIX",
     "no platform accepts a foreign agent, loose runtime, invalid manifest or unsigned archive member paths",
     "package-darwin-arm64 rejects missing proof, obsolete proof and count-preserving native substitutions",

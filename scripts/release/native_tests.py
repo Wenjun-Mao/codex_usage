@@ -101,6 +101,7 @@ def historical_witnesses():
 
 def summarize(raw, group, target, expected):
     passed, suites, running = [], 0, None
+    pending = set()
     for line in raw.splitlines():
         if not line or line == "Review worker subprocess tests passed":
             continue
@@ -108,11 +109,19 @@ def summarize(raw, group, target, expected):
             require(running is None, "Unfinished native suite")
             running = int(start[1])
             initial = len(passed)
+        elif slow := re.fullmatch(r"test ([a-z0-9_:]+) has been running for over 60 seconds", line):
+            # Parallel libtest reports slow cases before their result. A notice
+            # must resolve in this suite and can never replace a passing line.
+            name = slow[1]
+            require(running is not None and name in expected and name not in passed and name not in pending
+                    and len(passed) - initial + len(pending) < running, "Invalid native progress notice")
+            pending.add(name)
         elif case := re.fullmatch(r"test ([a-z0-9_:]+) \.\.\. ok", line):
             require(running is not None, "Test outside a native suite")
+            pending.discard(case[1])
             passed.append(case[1])
         elif end := SUMMARY.fullmatch(line):
-            require(running is not None and int(end[1]) == running == len(passed) - initial,
+            require(running is not None and not pending and int(end[1]) == running == len(passed) - initial,
                     "Native per-suite counts differ")
             suites += 1
             running = None

@@ -79,6 +79,41 @@ for (const gate of [mac, win]) {
   });
 }
 
+test('libtest slow notices require a later named success within the same suite', () => {
+  const file = 'rust-tests.json';
+  const rust = tool('payload', win)[file];
+  const raw = rust.runs.workspace;
+  const name = 'each_additive_upgrade_is_backed_up_fenced_and_preserves_events';
+  const ok = 'test ' + name + ' ... ok';
+  const note = 'test ' + name + ' has been running for over 60 seconds';
+  assert.ok(raw.includes(ok));
+  const first = raw.match(/^test ([a-z0-9_:]+) \.\.\. ok$/m);
+  assert.notEqual(first[1], name);
+  const split = 'running 1 test\n' + note + '\n' + first[0] + '\n' +
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n' +
+    raw.replace(first[0] + '\n', '').replace(/(running |result: ok\. )(\d+)/g, (_, p, n) => p + (n - 1));
+  const update = workspace => ({ [file]: { ...rust, runs: { ...rust.runs, workspace } } });
+  const bad = [
+    note + '\n' + raw, raw + note + '\n',
+    raw.replace(ok, note),
+    raw.replace(ok, ok + '\n' + note),
+    raw.replace(ok, [note, note, ok].join('\n')),
+    raw.replace(ok, note.replace(name, 'not_a_test') + '\n' + ok),
+    raw.replace(ok, note + ' extra\n' + ok),
+    raw.replace(ok, note + '\n' + ok.replace('ok', 'FAILED')),
+    split,
+  ];
+  const interleaved = raw.replace(first[0], [note, note.replace(name, first[1]), first[0]].join('\n'));
+  const [accepted, concurrent, control, ...results] = tool('payload', win,
+    update(raw.replace(ok, note + '\n' + ok)), update(interleaved),
+    update(split.replace(note + '\n', '')), ...bad.map(update));
+  assert.deepEqual(accepted, [...expected(win), 'files', 'source'].sort());
+  assert.deepEqual(concurrent, accepted);
+  assert.deepEqual(control, accepted);
+  assert.equal(results.length, bad.length);
+  results.forEach((result, i) => assert.match(result.rejected ?? '', /native/i, 'case ' + i));
+});
+
 test('JUnit, collector events and final runner summaries must describe the same named executions', () => {
   for (const [gate, scope] of [['metadata', 'metadata'], ['core', 'core'], [win, 'extension']]) {
     const { change, set, verify } = evidence(gate);
