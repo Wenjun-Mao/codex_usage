@@ -50,7 +50,7 @@ def prepare_python(root, source=WINDOWS_PYTHON):
             for item in bundle.infolist():
                 relative = PurePosixPath(item.filename)
                 # Also reject Windows drive names, ADS and backslash traversal on POSIX.
-                if (relative.is_absolute() or ".." in relative.parts
+                if (item.orig_filename != item.filename or relative.is_absolute() or ".." in relative.parts
                         or ":" in item.filename or "\\" in item.filename
                         or (item.external_attr >> 16) & 0o170000 == 0o120000):
                     raise ValueError("Unsafe NuGet ZIP member")

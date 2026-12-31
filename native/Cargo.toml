@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "3.1.5"
+version = "3.2.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
@@ -67,6 +67,11 @@ license.workspace = true
 
 [features]
 marketplace = []
+qualification = ["usage-account/work-counters"]
+
+[[example]]
+name = "qualification"
+required-features = ["qualification"]
 
 [dependencies]
 libc.workspace = true

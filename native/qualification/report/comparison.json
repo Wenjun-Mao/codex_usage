@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-28",
+  "columns": ["project", "model", "input", "cached", "output", "role"],
+  "events": [
+    ["Library01", "gpt-6-astra", 50000, 50000, 0, "root"],
+    ["Library01", "gpt-6-sol", 50000, 50000, 0, "subagent"],
+    ["Library02", "gpt-6-sol", 100000, 100000, 0, "root"],
+    ["Library03", "gpt-6.1-sol", 100000, 100000, 0, "root"],
+    ["Library04", "gpt-5.4-mini", 2800, 0, 97200, "root"],
+    ["Library05", "gpt-6.2-sol", 100000, 100000, 0, "root"],
+    ["Library06", "gpt-6-luna", 100000, 100000, 0, "root"],
+    ["Library07", "gpt-6.2-astra", 100000, 100000, 0, "root"],
+    ["Library08", "gpt-6-sol", 100000, 100000, 0, "root"],
+    ["Library09", "gpt-6-sol", 100000, 100000, 0, "root"],
+    ["Library10", "gpt-6-sol", 100000, 100000, 0, "root"],
+    ["Library11", "gpt-6-sol", 100000, 100000, 0, "root"],
+    ["Library12", "gpt-6-sol", 100000, 100000, 0, "root"],
+    ["Render", "gpt-6.3-astra", 5000, 0, 0, "root"],
+    ["Render", "gpt-6.3-astra", 0, 0, 10000, "subagent"]
+  ],
+  "expected": {
+    "cost": ["Render", "Library04", "Library01", "Library07", "Library02", "Library08", "Library09", "Library10", "Library11", "Library12", "Library03", "Library05", "Library06"],
+    "credits": ["Library04", "Render", "Library01", "Library07", "Library02", "Library08", "Library09", "Library10", "Library11", "Library12", "Library03", "Library05", "Library06"],
+    "tokens": ["Library01", "Library02", "Library03", "Library04", "Library05", "Library06", "Library07", "Library08", "Library09", "Library10", "Library11", "Library12", "Render"],
+    "project_usd": {
+      "Library01": "0.0600", "Library02": "0.0200", "Library03": "0.0100",
+      "Library04": "0.4395", "Library05": "0.0100", "Library06": "0.0010",
+      "Library07": "0.0400", "Library08": "0.0200", "Library09": "0.0200",
+      "Library10": "0.0200", "Library11": "0.0200", "Library12": "0.0200", "Render": "0.4400"
+    },
+    "model_totals": {
+      "gpt-6.3-astra": [15000, "0.4400"],
+      "gpt-6.2-astra": [100000, "0.0400"],
+      "gpt-6.2-sol": [100000, "0.0100"],
+      "gpt-6.1-sol": [100000, "0.0100"],
+      "gpt-6-astra": [50000, "0.0500"],
+      "gpt-6-sol": [650000, "0.1300"],
+      "gpt-6-luna": [100000, "0.0010"],
+      "gpt-5.4-mini": [100000, "0.4395"]
+    },
+    "model_mix": {
+      "cost": ["gpt-6.3-astra", "gpt-5.4-mini", "gpt-6-sol", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.2-sol", "Other"],
+      "tokens": ["gpt-6-sol", "gpt-5.4-mini", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "Other"]
+    },
+    "total_tokens": 1215000,
+    "total_usd": "1.1205"
+  }
+}

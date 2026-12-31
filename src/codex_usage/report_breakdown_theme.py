@@ -66,6 +66,8 @@ _PROJECT_BREAKDOWN_CSS = """
     .usage-comparison { border-top: 1px solid var(--border); padding-top: 18px; }
     .comparison-charts { display: grid; min-width: 0; gap: 24px; }
     .comparison-charts > .section { min-width: 0; }
+    #compare-scale-tokens:checked ~ .comparison-charts [data-comparison-metric="cost"],
+    #compare-scale-cost:checked ~ .comparison-charts [data-comparison-metric="tokens"] { display: none; }
     .project-breakdown-chart, .model-mix-chart {
       display: grid;
       min-width: 680px;
@@ -85,6 +87,11 @@ _PROJECT_BREAKDOWN_CSS = """
       height: 1px;
       opacity: 0;
       pointer-events: none;
+    }
+    /* The following chart's transparent tooltip lane overlaps these controls. */
+    .comparison-scale-options, .comparison-charts .token-accounting > summary {
+      position: relative;
+      z-index: 1;
     }
     .comparison-scale-toolbar {
       display: flex;

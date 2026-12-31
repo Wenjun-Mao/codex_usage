@@ -14,6 +14,44 @@ fn tree<'a>(s: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
+fn tree_order_uses_all_bytes_then_title_then_identity() {
+    let temp = home();
+    let h = temp.path();
+    // Equal-length JSON for all twelve tied roots; reverse creation and title order.
+    for i in (0..12).rev() {
+        let id = format!("p{i:02}");
+        let file = task(h, &format!("sessions/{id}"), json!({"id":id}));
+        append(&file, " ".repeat(100));
+    }
+    fs::write(
+        h.join("session_index.jsonl"),
+        "{\"id\":\"p11\",\"title\":\"alpha\"}\n{\"id\":\"p10\",\"title\":\"ALPHA\"}\n",
+    )
+    .unwrap();
+    task(h, "sessions/top", json!({"id":"top"}));
+    let sub = task(
+        h,
+        "archived_sessions/sub",
+        json!({"id":"sub","source":{"subagent":{"thread_spawn":{"parent_thread_id":"top"}}}}),
+    );
+    append(&sub, " ".repeat(1000));
+    let result = snapshot(h, &[]).unwrap();
+    let rows = result["task_trees"].as_array().unwrap();
+    let keys = rows
+        .iter()
+        .map(|t| t["root_task_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [
+            "top", "p10", "p11", "p00", "p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08",
+            "p09"
+        ]
+    );
+    assert!(rows[0]["root_bytes"].as_u64() < rows[1]["root_bytes"].as_u64());
+}
+
+#[test]
 fn physical_bytes_roles_aliases_and_titles() {
     let temp = home();
     let h = temp.path();

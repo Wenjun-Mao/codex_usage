@@ -120,18 +120,19 @@ place. There is no automatic cleanup or restoration of those directories.
 
 ## Local verification
 
-Run from the release checkout with a private target directory. The optional
-release comparison needs the v2.14.0 Git object and the project's Python
+Run from the release checkout with a private target directory. The required
+release qualification needs the v2.14.0 Git object and the project's Python
 environment. It archives only the pinned source into a disposable fixture;
 it does not launch an installed collector or contact a live account.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/output/v3-release/migration/target"
 cargo test --locked --offline --release --manifest-path native/Cargo.toml -p usage-ledger -p usage-agent -p usage-fleet
-cargo test --locked --offline --release --manifest-path native/Cargo.toml -p usage-ledger --test released_rollout -- --include-ignored
+USAGE_LEDGER_TEST_PYTHON="$PWD/.venv/bin/python" cargo test --locked --offline --release --manifest-path native/Cargo.toml -p usage-ledger --features released-upgrade --test released_rollout
 ```
 
 The second test exercises the released Python startup, manual capture,
 parser, read-only access, snapshot verification and private report rendering
-after adoption and again after restart. It is a source comparison, not a
-claim of execution on every packaged platform.
+after adoption and again after restart. The historical writer is the migration subject, not an
+oracle for expected report or accounting results. The native release runner
+executes this group separately on each supported platform.

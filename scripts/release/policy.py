@@ -61,24 +61,24 @@ def contract_files(root=ROOT):
         "extensions/vscode/scripts/cliEntrypoints.js",
         "extensions/vscode/scripts/test-qualification.js", "extensions/vscode/package.json",
         "extensions/vscode/scripts/qualification-reporter.cjs",
-        "scripts/verification/python-case-baseline.json", "scripts/verification/extension-case-baseline.json",
+        "scripts/verification/extension-case-baseline.json", "tests/native_signal_fixture.cjs",
         "scripts/verification/task-transfer-retirement.json", "scripts/verification/rust-retirement.json",
         "scripts/check_speed_webview.py", "scripts/speed_native_target.py", "scripts/native_cdp.py",
         "scripts/breakdown_rpc_fixture.py", "scripts/usage_breakdown_fixture.py",
-        "uv.lock", "extensions/vscode/package-lock.json"]
+        "uv.lock", "pyproject.toml", "extensions/vscode/package-lock.json"]
+    files += [file.relative_to(root).as_posix() for file in (root / "tests").glob("release_*.test.cjs")]
     files += ["src/codex_usage/" + name for name in
         ("process_tree.py", "windows_job.py", "windows_job_controller.py")]
     files += [file.relative_to(root).as_posix() for directory in ("scripts/release", "scripts/verification")
         for file in (root / directory).iterdir() if file.suffix in (".py", ".cjs")]
-    files += ["scripts/" + file for file in ("check_usage_breakdown_ui.py", "check_speed_ui.py",
-        "check_allowance_ui.py", "check_breakdown_overlay_ui.py", "check_breakdown_hover_ui.py",
-        "generate_marketplace_screenshot.py", "breakdown_native_hover.py", "vscode_breakdown_acceptance.js")]
-    files += ["scripts/check_project_economics_ui.py", "scripts/theme_native_journey.py",
-              "scripts/allowance_native_journey.py"]
+    files += ["scripts/" + file for file in (
+        "generate_marketplace_screenshot.py", "render_extension_marketplace.js",
+        "breakdown_native_hover.py", "vscode_breakdown_acceptance.js", "vscode_speed_acceptance.js",
+        "theme_native_journey.py", "allowance_native_journey.py")]
     files += ["scripts/" + name for name in (
         "build-agent-macos-arm64.sh", "build-agent-windows-x64.ps1",
         "collector_smoke_native.py", "packaged_native_smoke.py", "packaged_native_workload_smoke.py",
-        "smoke-test-packaged-agent.py", "packaged_agent_parallel_smoke.py",
+        "smoke-test-packaged-agent.py",
         "collector_smoke_environment.py",
         "packaged_parallel_cache_smoke.py", "observed_speed_fixture.py", "collector_smoke_owner.py",
         "packaged_windows_process_tree_smoke.py", "parallel_cache_fixture.py")]
@@ -94,21 +94,23 @@ def contract_files(root=ROOT):
     files += [".gitattributes", "native/.gitattributes", "native/Cargo.toml", "native/Cargo.lock",
         "extensions/vscode/THIRD_PARTY_NOTICES.txt", "extensions/vscode/.vscodeignore",
         "scripts/native_notices.py",
-        "native/qualification/reference_process.rs", "native/packaging/executable.cjs",
+        "native/qualification/package.json", "native/qualification/package-lock.json",
+        "scripts/qualify_checks.py", "native/packaging/executable.cjs",
         "native/packaging/release.cjs", "native/packaging/executable.test.cjs",
         "scripts/build_native_agent.py", "scripts/qualify_rust.py",
         "native/editor/webview.cjs", "native/qualification/windows/workload.py",
         "native/qualification/windows/processes.py",
-        "native/qualification/handoff/profiles.py", "native/qualification/handoff/rollouts.py",
+        "native/qualification/migration/released_subject.py", "native/qualification/handoff/profiles.py", "native/qualification/handoff/rollouts.py",
         "native/qualification/handoff/audit.py",
         "scripts/accept_disposable_handoff.js", "extensions/vscode/tsconfig.json"]
     # Include compile-time data (including SQL, CSS and pricing), and the
     # actual client sources and packaging entrypoints, not target/ or out/.
     for directory in ("native/crates", "native/src", "native/tests", "native/private-host",
-                      "native/qualification/windows/desktop", "native/qualification/report", "extensions/vscode/src",
+                      "native/qualification/windows/desktop", "native/qualification/report",
+                      "native/qualification/suite", "native/qualification/visual", "native/examples", "extensions/vscode/src",
                       "extensions/vscode/scripts"):
         files += [path.relative_to(root).as_posix() for path in (root / directory).rglob("*")
-                  if path.is_file() and path.suffix in {".toml", ".rs", ".sql", ".css", ".json",
+                  if "node_modules" not in path.parts and path.is_file() and path.suffix in {".toml", ".rs", ".sql", ".css", ".json",
                       ".ts", ".js", ".cjs", ".mjs", ".py", ".sh", ".ps1"}]
     return sorted(set(files))
 

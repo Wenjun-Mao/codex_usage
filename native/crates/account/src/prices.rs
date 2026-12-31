@@ -105,7 +105,7 @@ fn large_millions(tokens: i64) -> f64 {
         .expect("finite i64 scaled by 1e-6")
 }
 
-fn components(t: Tokens, entry: &Entry, credits: bool) -> [f64; 4] {
+fn components(t: Tokens, entry: &Entry, credits: bool) -> ([f64; 4], Option<f64>) {
     let [input, cached, write, output, _, _] = t;
     let [mut i, mut c, mut w, mut o] = entry.rate;
     if !credits
@@ -121,7 +121,16 @@ fn components(t: Tokens, entry: &Entry, credits: bool) -> [f64; 4] {
     let cache = millions(cached) * c;
     let writes = millions(write) * if credits { i } else { w };
     let out = millions(output) * o;
-    [ordinary, cache, writes, out]
+    // Only replace read pricing. Inclusive input, context tier, writes and
+    // output stay fixed. Do not infer a saving from contradictory counters.
+    let discount = (!credits
+        && cached >= 0
+        && write >= 0
+        && input >= cached
+        && input - cached >= write
+        && i >= c)
+        .then(|| millions(cached) * (i - c));
+    ([ordinary, cache, writes, out], discount)
 }
 
 fn amount([ordinary, cache, writes, out]: [f64; 4], credits: bool) -> f64 {
@@ -133,11 +142,12 @@ fn amount([ordinary, cache, writes, out]: [f64; 4], credits: bool) -> f64 {
 }
 
 fn price(t: Tokens, entry: &Entry, credits: bool) -> f64 {
-    amount(components(t, entry, credits), credits)
+    amount(components(t, entry, credits).0, credits)
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Charge {
+    pub read_discount: Option<f64>,
     pub usd_parts: [f64; 4],
     pub credit_parts: [f64; 4],
     pub usd: Option<f64>,
@@ -148,10 +158,11 @@ pub struct Charge {
 impl Model {
     pub fn quote(&self, t: Tokens, time: i64) -> Charge {
         let api = at(&self.api, time).map(|e| components(t, e, false));
-        let cr = at(&self.credits, time).map(|e| components(t, e, true));
-        let usd = api.map(|c| amount(c, false));
+        let cr = at(&self.credits, time).map(|e| components(t, e, true).0);
+        let usd = api.map(|(c, _)| amount(c, false));
         Charge {
-            usd_parts: api.unwrap_or_default(),
+            read_discount: api.and_then(|(_, d)| d),
+            usd_parts: api.unwrap_or_default().0,
             credit_parts: cr.unwrap_or_default(),
             usd,
             credits: cr.map(|c| amount(c, true)),
@@ -180,6 +191,8 @@ impl Prices {
     }
 
     pub(crate) fn fill(&self, db: &Db, scratch: &mut Scratch) -> Result<()> {
+        #[cfg(feature = "work-counters")]
+        crate::work::record(|c| c.price_scans += 1);
         // Sort compact priced events, never an SQL temp table containing
         // token rows or project text. Source rank preserves BINARY tie order.
         let mut ranks = FxHashMap::default();

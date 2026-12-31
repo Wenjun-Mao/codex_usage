@@ -16,6 +16,13 @@ pub struct Totals {
     pub excluded: i64,
     pub unknown_usd: i64,
     pub unknown_credits: i64,
+    // Derived presentation data, not part of the historical export contract.
+    #[serde(skip)]
+    pub read_discount: f64,
+    #[serde(skip)]
+    pub covered_reads: i64,
+    #[serde(skip)]
+    pub inconsistent: bool,
     pub usd_parts: [f64; 4],
     pub credit_parts: [f64; 4],
     pub uncached_credits: f64,
@@ -41,6 +48,9 @@ impl Totals {
             excluded: if c.excluded { t[5] } else { 0 },
             unknown_usd: if missing { t[5] } else { 0 },
             unknown_credits: if c.credits.is_none() { t[5] } else { 0 },
+            read_discount: c.read_discount.unwrap_or_default(),
+            covered_reads: if c.read_discount.is_some() { t[1] } else { 0 },
+            inconsistent: t[0].checked_add(t[3]) != Some(t[5]) || t[1] > t[0] - t[2] || t[4] > t[3],
             usd_parts: c.usd_parts,
             credit_parts: c.credit_parts,
             uncached_credits: c.credit_parts[0] + c.credit_parts[2],
@@ -60,6 +70,9 @@ impl Totals {
         }
         self.responses += r.responses;
         self.usd += r.usd;
+        self.read_discount += r.read_discount;
+        self.covered_reads += r.covered_reads;
+        self.inconsistent |= r.inconsistent;
         self.credits += r.credits;
         self.excluded += r.excluded;
         self.unknown_usd += r.unknown_usd;

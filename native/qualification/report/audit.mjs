@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Audit, canon } from "./compare.mjs";
-import { profiles } from "./profiles.mjs";
+import { agentName, profiles } from "./profiles.mjs";
+import { checkFacts } from "./expected.mjs";
+import { comparison } from "./seed.mjs";
+import { checkExport, checkOverview, checkProjects, checkStyles } from "./ranking.mjs";
 
 process.umask(0o077);
 
@@ -33,26 +36,45 @@ function parameters(kind, action) {
   return { [kind + "_action"]: JSON.stringify(action) };
 }
 
-async function exercise(audit, scenario, py, rs, advance) {
-  const servers = [py, rs];
+async function exercise(audit, scenario, query, facts, advance) {
   async function request(name, route, params, expected = 200) {
-    const responses = await Promise.all(servers.map((f, i) => f(route, params[i])));
+    // Replay via both issued links. The equality check tests cache stability;
+    // neither reply is the expected value for the accounting assertions.
+    const responses = [await query(route, params[0]), await query(route, params[1])];
     const [a, b] = responses.map(r => r.body);
     const statuses = responses.map(r => r.status);
     const accepted = statuses.every(s => s === 200);
     if (!accepted || expected !== 200) {
-      const good = statuses.every(s => s === expected) && a.code === b.code;
+      const errorCode = expected === 409 ? name.split(" ")[0] + "_scope_expired" : undefined;
+      const good = responses.every(({ status, body }) => status === expected && body.code === errorCode &&
+        typeof body.error === "string" && body.error.length > 0 && !body.html && !body.csv) &&
+        canon(a) === canon(b);
       if (!good) audit.check(name + " expected " + expected + " got " + statuses + " codes " +
         [a.code, b.code].join(","), false);
       if (!accepted) return;
     }
-    if (route === "report") return audit.report(name, a, b);
-    if (route === "agent-activity") audit.activity(name, a, b);
-    else audit.compare(name, { [route]: a }, { [route]: b });
+    if (route === "report") {
+      if (scenario === "ranking" && name === "ranking") checkStyles(a, b);
+      const pair = audit.report(name, a, b);
+      for (const [i, doc] of pair.entries()) checkFacts(facts(), params[i], doc.parts, name);
+      if (["fold", "ranking"].includes(name)) {
+        assert.equal(a.cache_hit, false, name + " first read");
+        assert.equal(b.cache_hit, true, name + " replay");
+      }
+      return pair;
+    }
+    if (route === "agent-activity") {
+      audit.activity(name, a, b);
+      for (const [i, data] of [a, b].entries()) checkFacts(facts(), params[i], data, name);
+    } else {
+      audit.compare(name, { [route]: a }, { [route]: b });
+      assert.deepEqual(a.projects, facts().projects);
+    }
     return [a, b];
   }
   async function selection(name, q) {
     const csv = await request(name + " export", "agent-activity", [q, q]);
+    if (scenario === "ranking") checkExport(csv);
     // Independent half-open day totals. No field in this synthetic CSV contains a comma.
     if (scenario === "mixed" && ["fold", "spring"].includes(name) && csv) {
       const hours = name === "fold" ? 25 : 23;
@@ -70,6 +92,19 @@ async function exercise(audit, scenario, py, rs, advance) {
     if (actions) return request(name, "report", actions.map(a => ({ ...q, ...parameters(kind, a) })));
   };
   await request("inventory", "projects", [{}, {}]);
+  if (scenario === "ranking") {
+    const q = day(comparison.date);
+    const overview = await selection("ranking", q);
+    checkOverview(overview);
+    const cost = await follow("project-cost", overview, "breakdown", s => s.view === "project", q);
+    for (const unit of ["cost", "tokens", "credits"]) {
+      const chart = unit === "cost" ? cost
+        : await follow("project-" + unit, cost, "breakdown", s => s.metric === unit, q);
+      const other = await follow("other-" + unit, chart, "breakdown", s => s.detail === "other", q);
+      checkProjects(chart, unit, other);
+    }
+    return;
+  }
   const base = await selection("fold", fold);
   if (scenario === "empty") return;
   const many = await selection("season", season);
@@ -171,18 +206,21 @@ async function exercise(audit, scenario, py, rs, advance) {
 }
 
 const args = process.argv.slice(2);
-const scenarios = ["mixed", "history", "partial", "weekly", "empty"];
+const scenarios = ["mixed", "history", "partial", "weekly", "empty", "ranking"];
 const selected = args.filter(s => s !== "--verbose" && s !== "--packaged");
 if (selected.some(s => !scenarios.includes(s))) throw Error("expected one of " + scenarios);
 const repo = resolve(import.meta.dirname, "../../..");
-const proof = join(repo, "output/qualification/package-darwin-arm64");
+const target = `${process.platform}-${process.arch}`;
+const proof = join(repo, "output/qualification/package-" + target);
 let packaged;
 if (args.includes("--packaged")) {
-  assert.equal(process.platform, "darwin");
+  assert.ok(["darwin-arm64", "win32-x64"].includes(target), "unsupported package platform");
+  rmSync(join(proof, "native-reports.json"), { force: true });
   assert.equal(selected.length, 0, "a package requires all scenarios");
-  const pin = JSON.parse(readFileSync(join(proof, "native-runtime.json"))).collector_sha256;
+  const { collector_sha256: pin, target: platform } = JSON.parse(readFileSync(join(proof, "native-runtime.json")));
+  assert.equal(platform, target);
   assert.match(pin, /^[a-f0-9]{64}$/);
-  packaged = { pin, file: join(repo, "extensions/vscode/bin/darwin-arm64/codex-usage-agent") };
+  packaged = { pin, file: join(repo, "extensions/vscode/bin", target, agentName) };
 }
 const results = {};
 for (const scenario of selected.length ? selected : scenarios) {
@@ -194,6 +232,6 @@ for (const scenario of selected.length ? selected : scenarios) {
   if (audit.failed) process.exitCode = 1;
 }
 if (packaged && !process.exitCode) {
-  const record = { schema: 1, collector_sha256: packaged.pin, scenarios: results };
+  const record = { schema: 2, contract: "ledger-facts+replay", collector_sha256: packaged.pin, scenarios: results };
   writeFileSync(join(proof, "native-reports.json"), canon(record) + "\n", { mode: 0o600 });
 }

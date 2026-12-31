@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 3.2.0 - 2026-12-31
+
+- Switch the overview between API cost and Tokens. See the headline, stacked
+  root and subagent trend, heatmap and rankings update together, locally.
+- Compare regular input, cached reads, reported writes and output costs
+  overall, by project and by model. See the estimated cache read discount
+  at each event's applicable API rates, not savings on a subscription.
+- Rank projects and select named models by the active comparison metric,
+  including projects outside the top 12 by tokens. Keep all accounting rows.
+- Restore pointer access to comparison controls and Token Accounting. Mark
+  unpriced usage and known subtotals instead of implying a zero cost.
+
 ## 3.1.5 - 2026-12-30
 
 - Keep capturing on macOS when a reboot changes the disk number of the

@@ -75,7 +75,7 @@ def validate_collector_proof(files, package):
     fixed = {key: value for key, value in proof.items() if key not in
              {"collector_sha256", "sys_platform", "machine", *dict(stages)}}
     _exact(fixed, {
-        "contract": "collector-native-http-v1", "engine": "native-rust",
+        "contract": "collector-native-http-v2", "accounting": "synthetic-rows+negative-controls", "engine": "native-rust",
         "synthetic_probe": True,
         "method_names": ["account/rateLimits/read", "account/read", "account/usage/read", "initialize"],
         "checks": {

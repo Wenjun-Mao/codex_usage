@@ -1,7 +1,5 @@
 """Conservative local suite selection; these passes are never release proof."""
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
-from importlib.metadata import version
 import json
 import os
 from pathlib import Path
@@ -17,20 +15,14 @@ from run_visual_suite import SCRIPTS
 from verification.visual_cases import validate_inventory
 
 
-FAST_TESTS = (
-    "tests/test_release_history.py",
-    "tests/test_github_actions_workflow.py",
-    "tests/test_sqlite_runtime_posix.py",
-    "tests/test_sqlite_release_contract.py",
-    "tests/test_qualification_runtime.py::test_native_build_fingerprint_ignores_run_local_path_shims",
-    "tests/test_qualification_runtime.py::test_runtime_capability_probe_requires_native_modules",
-    "tests/test_continuation_prefix.py::test_returning_checkpoint_inode_requires_an_exact_repair",
-    "tests/test_continuation_prefix.py::test_replay_stays_excluded_through_exact_opening_restoration",
-    "tests/test_continuation_rebind.py::test_absent_predecessor_replacement_retains_old_usage_and_counts_later_model_once",
-    "tests/test_continuation_rebind.py::test_denied_checkout_cannot_hide_recovered_usage",
-    "tests/test_breakdown_layout_snapshot.py",
-    "tests/test_speed_tooltip_harness.py",
-)
+FAST_TESTS = [
+    [sys.executable, "scripts/qualify_checks.py", "metadata"],
+    [sys.executable, "scripts/qualify_checks.py", "core"],
+    ["cargo", "test", "--locked", "--manifest-path", "native/Cargo.toml",
+     "-p", "usage-ingest", "-p", "usage-dashboard", "-p", "codex-usage-native",
+     "--test", "comparison_ranking", "--test", "differential",
+     "--test", "released_inputs", "--test", "monetary"],
+]
 DOC_FILES = {"README.md", "CHANGELOG.md", "SUPPORT.md", "LICENSE", "LICENSE.txt",
     "extensions/vscode/README.md", "extensions/vscode/CHANGELOG.md", "extensions/vscode/SUPPORT.md"}
 
@@ -40,11 +32,9 @@ def selection(paths):
     for path in paths:
         if path.startswith("docs/") or path in DOC_FILES:
             reasons[path] = []
-        elif path.startswith("src/codex_usage/report_speed") or path in {
-            "scripts/check_speed_ui.py", "scripts/observed_speed_fixture.py",
-            "scripts/verification/speed_tooltips.py"}:
+        elif path in {"native/qualification/visual/speed.mjs", "native/examples/qualification/speed.rs"}:
             reasons[path] = ["screenshots-allowance", "speed"]
-        elif path.startswith("src/codex_usage/report_economics") or path == "scripts/check_project_economics_ui.py":
+        elif path in {"native/qualification/visual/economics.mjs", "native/examples/qualification/economics.rs"}:
             reasons[path] = ["screenshots-allowance"]
         else:
             # Unknown includes shared renderers, fixtures, tests, workflows and dependencies.
@@ -65,25 +55,16 @@ def _local_environment():
     from codex_usage.sqlite_runtime import identity as sqlite_identity
 
     return {"python": sys.version, "executable": sys.executable, "platform": platform.platform(),
-        "machine": platform.machine(), "mac": platform.mac_ver()[0], "playwright": version("playwright"),
-        "pytest": version("pytest"), "sqlite": fingerprint(sqlite_identity()), "visual_workers": visual_workers(),
+        "machine": platform.machine(), "mac": platform.mac_ver()[0],
+        "playwright": json.loads((ROOT / "native/qualification/node_modules/playwright-core/package.json").read_bytes())["version"],
+        "rustc": command(["rustc", "-Vv"], capture=True), "sqlite": fingerprint(sqlite_identity()), "visual_workers": visual_workers(),
         "node": command(["node", "--version"], capture=True),
         "locale": {k: os.environ.get(k, "") for k in ("TZ", "LANG", "LC_ALL")}}
 
 
 def _browser_engines():
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as browser:
-        engines = {}
-        for name in ("chromium", "webkit", "firefox"):
-            engine = getattr(browser, name)
-            # A real public launch/close round trip also completes driver initialization.
-            instance = engine.launch()
-            try:
-                engines[name] = {"sha256": sha256(Path(engine.executable_path).read_bytes()).hexdigest(),
-                    "version": instance.version}
-            finally:
-                instance.close()
+    engines = json.loads(command(["node", "native/qualification/visual/engines.mjs"], capture=True, timeout=150))
+    require(set(engines) == {"chromium", "webkit", "firefox"}, "Incomplete Playwright engines")
     return engines
 
 
@@ -107,7 +88,7 @@ def validate_pass(data, expected):
     for suite, directory in data["evidence"].items():
         directory = Path(directory).resolve()
         require(directory.is_relative_to((ROOT / "output").resolve()), "Foreign local evidence path")
-        for child, *_ in SCRIPTS[suite]:
+        for child in SCRIPTS[suite]:
             raw = directory / child / "verification.json"
             require(not raw.is_symlink() and raw.resolve().is_relative_to(directory), "Foreign local evidence file")
             inventory = json.loads(raw.read_text())
@@ -160,7 +141,7 @@ def preflight(base, directory, *, reuse=None, run_command=command, environment_r
     for path in (prior, receipt):
         require(not path.is_symlink() and path.resolve().is_relative_to((ROOT / "output").resolve()),
             "Local preflight receipt must stay under ignored output/")
-    require(not os.environ.get("PYTEST_ADDOPTS"), "Clear PYTEST_ADDOPTS before local preflight")
+    require(not os.environ.get("NODE_OPTIONS"), "Clear NODE_OPTIONS before local preflight")
     initial = identity(base, env=_local_environment())
 
     def check_inputs():
@@ -179,7 +160,8 @@ def preflight(base, directory, *, reuse=None, run_command=command, environment_r
         atomic_json(receipt, data)
         return {"reused": True, "suites": expected["suites"], "receipt": str(receipt)}
     print(json.dumps({"preflight_selection": initial["reasons"]}, sort_keys=True), flush=True)
-    run_command([sys.executable, "-m", "pytest", "-q", *FAST_TESTS])
+    for args in FAST_TESTS:
+        run_command(args)
     if expected is None:
         expected = checked_identity()
     else:

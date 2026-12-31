@@ -13,7 +13,7 @@ use windows_sys::Win32::{
     System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
 };
 
-const FIXTURE: &str = "process::job_tests::early_helper";
+const FIXTURE: &str = "process::job_tests::immediate_descendant_dies_with_probe_job";
 const ACTIVE: &str = "USAGE_PROBE_TEST_PROCESS";
 
 fn fixture(root: &Path, step: &str) -> io::Result<Command> {
@@ -33,7 +33,6 @@ fn fixture(root: &Path, step: &str) -> io::Result<Command> {
     Ok(cmd)
 }
 
-#[test]
 fn early_helper() -> io::Result<()> {
     match env::var(ACTIVE).as_deref() {
         Ok("child") => {
@@ -45,13 +44,17 @@ fn early_helper() -> io::Result<()> {
             fs::rename("ready.tmp", "ready")?;
             thread::sleep(Duration::from_secs(20));
         }
-        _ => {}
+        _ => panic!("unknown subprocess role"),
     }
     Ok(())
 }
 
 #[test]
 fn immediate_descendant_dies_with_probe_job() -> io::Result<()> {
+    if env::var_os(ACTIVE).is_some() {
+        assert_eq!(env::args().nth(1).as_deref(), Some("--exact"));
+        return early_helper();
+    }
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
     let mut server = Server::suspended(fixture(root, "child")?)?;

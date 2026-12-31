@@ -238,9 +238,6 @@ fn report_and_settings() {
     assert!(empty.contains("Projects: /missing"));
 }
 
-#[cfg(target_os = "macos")]
-#[path = "checks/export_ui.rs"]
-mod export_ui;
 #[path = "checks/report.rs"]
 mod report;
 #[path = "checks/safety.rs"]

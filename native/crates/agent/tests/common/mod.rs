@@ -277,6 +277,7 @@ impl Wire {
         let code = line.split_whitespace().nth(1).unwrap().parse().unwrap();
         let mut len = None;
         let mut private = false;
+        let mut nosniff = false;
         loop {
             line.clear();
             assert_ne!(self.io.read_line(&mut line).unwrap(), 0);
@@ -287,8 +288,9 @@ impl Wire {
                 len = Some(value.trim().parse().unwrap());
             }
             private |= line.trim() == "Cache-Control: no-store";
+            nosniff |= line.trim() == "X-Content-Type-Options: nosniff";
         }
-        assert!(private);
+        assert!(private && nosniff);
         let mut bytes = vec![0; len.unwrap()];
         self.io.read_exact(&mut bytes).unwrap();
         (code, serde_json::from_slice(&bytes).unwrap())

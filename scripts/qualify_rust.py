@@ -12,18 +12,19 @@ WORKSPACE_FLAGS = ["--workspace", "--features", "usage-fleet/managed-export,usag
 
 
 def qualify(target):
+    evidence = ROOT / "output/qualification" / f"package-{target}" / EVIDENCE
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.unlink(missing_ok=True)
     env = rust_env(target, clean_env())
     env["USAGE_LEDGER_TEST_PYTHON"] = sys.executable
     runs = {}
     for group, flags in (("workspace", WORKSPACE_FLAGS),
-                         ("marketplace", ["--features", "marketplace", "--test", "marketplace",
+                         ("marketplace", ["--features", "marketplace", "--lib", "--test", "marketplace",
                                           "--test", "marketplace_boundaries"]),
-                         ("upgrade", ["-p", "usage-ledger", "--test", "released_rollout"])):
+                         ("upgrade", ["-p", "usage-ledger", "--features", "released-upgrade", "--test", "released_rollout"])):
         cmd = ["cargo", "test", "--locked", "--release", "--manifest-path", str(MANIFEST),
                "--target", TRIPLES[target], "--target-dir", str(BUILD), *flags,
                "--no-fail-fast", "--", "--test-threads=3", "--color=never", "--format=pretty"]
-        if group == "upgrade":
-            cmd.append("--include-ignored")
         # Only successful libtest output is retained. Compiler messages and
         # failure diagnostics remain available on the originating job.
         proc = subprocess.run(cmd, cwd=ROOT, env=env, text=True, encoding="utf-8", stdout=subprocess.PIPE)
@@ -31,11 +32,9 @@ def qualify(target):
             print(proc.stdout)
             proc.check_returncode()
         runs[group] = proc.stdout
-    raw = canonical({"schema": 1, "target": target, "runs": runs})
+    raw = canonical({"schema": 2, "target": target, "runs": runs})
     summary = validate_native_tests({EVIDENCE: raw}, target)
-    dest = ROOT / "output/qualification" / f"package-{target}"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / EVIDENCE).write_bytes(raw)
+    evidence.write_bytes(raw)
     print(summary)
 
 

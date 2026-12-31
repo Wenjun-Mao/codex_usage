@@ -6,11 +6,6 @@ const { decorateUsageReport, renderStorageReport } = require(path.join(
 ));
 const { version } = require(path.join(__dirname, "../extensions/vscode/package.json"));
 
-const [usageInput, outputDirectory] = process.argv.slice(2);
-if (!usageInput || !outputDirectory) {
-  throw new Error("usage: node render_extension_marketplace.js USAGE_HTML OUTPUT_DIR");
-}
-const usage = fs.readFileSync(usageInput, "utf8");
 const storage = {
   totals: {
     total_bytes: 2_516_582_400,
@@ -34,14 +29,26 @@ const storage = {
   })),
 };
 
-for (const theme of ["day", "night"]) {
+function render(usage, theme) {
   const state = {
     range: "All", theme, projectCount: 0, loadedSeconds: 0.04,
     cacheHit: true, version, view: "usage",
     lastCaptureAt: "synthetic · 2026-09-02 16:00 UTC",
   };
-  fs.writeFileSync(path.join(outputDirectory, `usage-${theme}.html`),
-    decorateUsageReport(usage, state, "vscode-resource:"));
-  fs.writeFileSync(path.join(outputDirectory, `storage-${theme}.html`),
-    renderStorageReport(storage, { ...state, view: "storage" }, "vscode-resource:"));
+  return {
+    usage: decorateUsageReport(usage, state, "vscode-resource:"),
+    storage: renderStorageReport(storage, { ...state, view: "storage" }, "vscode-resource:"),
+  };
+}
+
+module.exports = {render};
+
+if (require.main === module) {
+  const [input, directory] = process.argv.slice(2);
+  const usage = fs.readFileSync(input, "utf8");
+  for (const theme of ["day", "night"]) {
+    for (const [name, html] of Object.entries(render(usage, theme))) {
+      fs.writeFileSync(path.join(directory, name + "-" + theme + ".html"), html);
+    }
+  }
 }

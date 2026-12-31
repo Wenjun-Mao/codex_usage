@@ -24,7 +24,7 @@ def zip_files(data):
         require(len(names) == len(set(names)), "Duplicate ZIP paths")
         for row in entries:
             name = PurePosixPath(row.filename)
-            require(not name.is_absolute() and ".." not in name.parts and "\\" not in row.filename
+            require(row.orig_filename == row.filename and not name.is_absolute() and ".." not in name.parts and "\\" not in row.filename
                 and ":" not in row.filename and name.as_posix() == row.filename.rstrip("/")
                 and not S_ISLNK(row.external_attr >> 16), "Unsafe ZIP entry")
         return {row.filename: archive.read(row) for row in entries if not row.is_dir()}

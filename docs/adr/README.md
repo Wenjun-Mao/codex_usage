@@ -93,3 +93,6 @@ The independent image-generation accounting and bounded historical-recovery cont
 - [0077: Sound Receipts and Output Estimates](0077-sound-receipts.md)
 - [0078: Private Rust Readers And Test Handoff](0078-private-rust-and-test-handoff.md)
 - [0079: Managed Ledger Identity Across macOS Remounts](0079-macos-ledger-volume-identity.md)
+- [0080: Metric-Aware Comparisons](0080-metric-aware-comparisons.md)
+- [0081: Native Product Tests and Independent Release Evidence](0081-native-test-standard.md)
+- [0082: Overview Measures and Cache Read Discount](0082-overview-measures.md)

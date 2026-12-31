@@ -154,17 +154,26 @@ Usage reports, Agent Activity, and its CSV export come entirely from
 theme, Agent Activity, or export does not reopen Codex task files. Custom ranges
 require inclusive `YYYY-MM-DD` start and end dates in the collector's configured
 timezone; malformed, reversed, and future dates are rejected. Agent Activity
-shows daily totals immediately and at most 50 agents in a collapsed disclosure,
-while CSV retains every selected agent-day row. Project Breakdown separates root
+shows daily totals, while CSV retains every selected agent-day row.
+Project Breakdown separates root
 tasks and structured subagents, then stacks each role by model. Side-chat usage
 remains under the parent root task where Codex does not store a durable role
 discriminator.
 
-Each role cell shows both tokens and API-equivalent dollars. Use the shared
-**Compare by** control to change both Project Breakdown and Model Mix between
-Tokens and API cost without regenerating the report. Models are shown by generation and product tier with
-stable, distinct colors; the bounded visual set still prioritizes the models
-responsible for the most tokens.
+**Overview** defaults to API cost. Switch to Tokens to change the headline,
+stacked root/subagent trend, heatmap and rankings without reading the ledger
+again. Today and Yesterday distinguish repeated local hours by UTC offset.
+For long ranges, **Week | Month** changes the grouping locally. The detailed
+Usage & Allowance Breakdown has independent controls. The top 12 projects
+and seven named models are ranked before the cutoff. Other combines remaining
+models. Model colors stay stable. Expand Token Accounting for every row.
+
+**API cost composition** shows the regular input, cached reads, reported
+writes and output for the selected range and each project and model.
+The cache read discount replaces only cached reads with regular input at
+the applicable event rates and context tier. It is not a subscription
+saving, additional charge or allowance estimate. Unpriced activity remains
+in token totals. Partial amounts and shares use known prices only.
 
 Project Economics adds a weighted all-project benchmark and expandable project
 and model turn metrics from the same selected ledger rows. Distinct non-empty

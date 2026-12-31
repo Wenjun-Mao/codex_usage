@@ -45,6 +45,7 @@ exports.run = async function () {
     assert(!panel.webview.html.includes("<script"));
     assert(panel.webview.html.includes("default-src &#39;none&#39;"));
     const before = panel.webview.html;
+    assert(before.includes('class="speed-marker"'), "speed fixture must fall inside the current range");
     await vscode.commands.executeCommand("codexUsage.navigateSpeed", { scope: "stale", granularity: "hourly", windowStart: "2026-10-02" });
     assert.equal(panel.webview.html, before);
     evidence.script_disabled = true;
@@ -63,13 +64,14 @@ exports.run = async function () {
     }
     if (!hostOnly) {
       const clicks = JSON.parse(fs.readFileSync(path.join(root, "clicked.json"), "utf8"));
-      assert.deepEqual(clicks.map(click => click.label), ["Hourly", "Previous", "Previous", "Latest week", "Previous", "Next", "Daily", "Hourly"]);
+      assert.deepEqual(clicks.map(click => click.label), ["Hourly", "Previous", "Previous", "Latest week", "Previous", "Next", "Daily", "Hourly", "Previous"]);
       assert.notEqual(clicks[1].rendered.window_start, clicks[0].rendered.window_start);
       assert.notEqual(clicks[2].rendered.window_start, clicks[1].rendered.window_start);
       assert.equal(clicks[3].rendered.window_start, clicks[0].rendered.window_start);
       assert.equal(clicks[5].rendered.window_start, clicks[0].rendered.window_start);
       assert(clicks.every(click => click.rendered.scope === clicks[0].rendered.scope));
       assert.deepEqual(selectedNavigation(panel.webview.html), clicks.at(-1).requested);
+      assert.notEqual(clicks.at(-1).rendered.window_start, clicks[0].rendered.window_start);
       evidence.rendered_clicks = clicks;
     }
     assert(panel.webview.html.includes('class="speed-window"'));
@@ -77,7 +79,14 @@ exports.run = async function () {
     assert.equal(hourly.granularity, "hourly");
     await vscode.commands.executeCommand("codexUsage.captureNow");
     assert(panel.webview.html.includes('class="speed-window"'));
-    assert.deepEqual(selectedNavigation(panel.webview.html), hourly);
+    const after = selectedNavigation(panel.webview.html);
+    assert.match(after.scope, /^[a-f0-9]{64}$/u);
+    assert.notEqual(after.scope, hourly.scope);
+    assert.deepEqual(after, { ...hourly, scope: after.scope });
+    const refreshed = panel.webview.html;
+    await vscode.commands.executeCommand("codexUsage.navigateSpeed", { ...hourly, granularity: "daily" });
+    assert.equal(panel.webview.html, refreshed);
+    evidence.expired_speed_command_rejected = true;
     evidence.native_link_navigation = !hostOnly;
     evidence.native_host_command_navigation = true;
     evidence.capture_preserves_window = true;

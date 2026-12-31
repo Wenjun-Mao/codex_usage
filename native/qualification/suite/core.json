@@ -1,0 +1,93 @@
+{
+  "native/qualification/report/compare.test.mjs": [
+    "CSV comparison detects even a line-ending change",
+    "equivalent text survives inline wrappers; precision and accessibility do not disappear",
+    "scope identity is per response, but rendered actions must be issued"
+  ],
+  "native/qualification/report/expected.test.mjs": [
+    "agreement between two identical but wrong reports is insufficient",
+    "identical CSV totals do not excuse rewritten role, project or duplicate rows"
+  ],
+  "native/qualification/suite/core/assurance.test.mjs": [
+    "editor navigation rejects two matching but incorrect states at every step",
+    "editor receipts bind the package, host, hover limits and visible theme history",
+    "old timing authority cannot change scope, survive replacement or apply to newer releases",
+    "restored runtime requires its independent producer, target, artifact and exact bytes"
+  ],
+  "native/qualification/suite/core/bundles.test.mjs": [
+    "Linux runtime archives require exact producer, complete tree, safe modes and internal file targets",
+    "ZIP and build inputs reject ambiguous locations and links, then reuse only verified source bytes"
+  ],
+  "native/qualification/suite/core/coordinator.test.mjs": [
+    "a lost tag reply only permits matching readback, never a second push or force",
+    "local preflight cannot reuse stale or incomplete evidence and unknown inputs run all suites",
+    "lost delivery persists before dispatch; restart in a second directory does not redeliver",
+    "official bytes, publisher intents, catalog and manifest must agree for both platforms",
+    "the run observer accepts only one complete, successful, candidate-bound workflow"
+  ],
+  "native/qualification/suite/core/desktop.test.mjs": [
+    "Windows modes reject overrides and session zero unless explicitly hosted",
+    "Windows short scratch names retain the same directory and every ancestor is checked",
+    "Windows unpacking refuses ambiguous paths, invalid pins, private builds and changed binaries",
+    "a disposable desktop journey detects leaked jobs, sockets, descriptors and a foreign host",
+    "desktop capture evidence requires one clean append on startup and restart",
+    "desktop receipt refuses adoption drift, changed trigger definitions and an unfenced writer",
+    "listener tables retain address, byte order, owning process and exact loopback ports",
+    "synthetic desktop profiles isolate settings, credentials, launch flags and managed selectors"
+  ],
+  "native/qualification/suite/core/evidence.test.mjs": [
+    "JUnit, collector events and final runner summaries must describe the same named executions",
+    "each visual gate rejects missing or substituted cases and warm work regressions",
+    "native runtime, checkpoint, adoption, process and desktop proofs stay bound to the Windows VSIX",
+    "no platform accepts a foreign agent, loose runtime, invalid manifest or unsigned archive member paths",
+    "package-darwin-arm64 rejects missing proof, obsolete proof and count-preserving native substitutions",
+    "package-win32-x64 rejects missing proof, obsolete proof and count-preserving native substitutions",
+    "the report contract requires complete ranking, matching calendar links and inspected CSV rows"
+  ],
+  "native/qualification/suite/core/handoff.test.mjs": [
+    "the native theme handoff publishes only a complete record, including after a fault"
+  ],
+  "native/qualification/suite/core/promotion.test.mjs": [
+    "per-target journal acknowledges anchored history only, and never overwrites a competing intent",
+    "synthetic promotion rejects missing jobs, foreign proofs, pilot, probes and untrusted checkout",
+    "synthetic promotion rejects the wrong tag, publisher, ancestry, attempt or changed upload"
+  ],
+  "native/qualification/windows/desktop/controls.test.cjs": [
+    "a hidden or covered element is not actionable",
+    "attach only to one VS Code workbench and the specific extension's iframe",
+    "compact header verifies the project scope even without an all-projects link",
+    "use the exact active-frame token KPI, not other numbers or an old frame"
+  ],
+  "tests/release_public_verification.test.cjs": [
+    "an unwritable timing file does not invalidate the verified downloads",
+    "drains the sibling transfer before returning failure and persists no partial pair",
+    "one pending platform delays both reads; both finish before the verification timestamp",
+    "public verification never records completion after catalog failure",
+    "public verification never records completion after duplicate failure",
+    "public verification never records completion after hash failure",
+    "public verification never records completion after local failure",
+    "public verification never records completion after pending failure",
+    "public verification never records completion after size failure",
+    "public verification never records completion after transport failure"
+  ],
+  "tests/release_publication.test.cjs": [
+    "matching occupied target resumes only missing target",
+    "mismatching occupied version fails closed",
+    "official download must match catalog hash and trusted HTTPS host",
+    "partial upload is retained, never silently called complete",
+    "prior possibly accepted upload invisible in catalog is never re-uploaded",
+    "second-target conflict or pending cannot create a first-target partial upload",
+    "unqualified, probe and wrong bytes never upload",
+    "unvalidated catalog is pending, not a reason to upload"
+  ],
+  "tests/release_publisher_entrypoint.test.cjs": [
+    "a matching intent digest cannot hide a missing or changed timing binding",
+    "actual entrypoint preserves uncertainty after accepted upload reports failure",
+    "actual per-target entrypoint requires durable intent and binds every outcome",
+    "actual preflight rejects second-target conflicts before any publication",
+    "candidate-bound timing reference survives intent, outcome and completion",
+    "dispatch, intent, acknowledgment and saved outcome drift never upload",
+    "nonpublishing modes reject publisher credentials",
+    "rejected file validation prevents every read, lookup, upload and outcome write"
+  ]
+}

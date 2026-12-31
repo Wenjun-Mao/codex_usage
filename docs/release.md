@@ -422,22 +422,22 @@ in release reporting; this release adds no capture mechanism or pricing redesign
 
 ## Local Gates
 
-From the repository root:
+Use the [testing standard](testing.md) and [platform guide](../native/qualification/release.md).
+From the repository root on the matching native host:
 
 ```bash
-uv sync --all-groups
-uv run python -m pytest -q -p scripts.verification.pytest_inventory \
-  --qualification-inventory output/qualification/local-core/inventory.json \
-  --junitxml output/qualification/local-core/tests.xml
-uv run python scripts/verification/test_inventory.py output/qualification/local-core
-uv run ruff check .
+uv sync --locked --all-groups
+npm ci --prefix native/qualification --ignore-scripts
+uv run --locked python scripts/qualify_checks.py metadata
+uv run --locked python scripts/qualify_checks.py core
+uv run --locked python scripts/qualify_rust.py darwin-arm64  # or win32-x64
+uv run --locked ruff check .
 ```
 
-The local inventory command applies the same preserved-case, complete-collection
-and no-skip validator used by hosted proof generation; a passing test count alone
-is insufficient. It creates no release proof. Required parameter identities must
-be deterministic across fresh collections: use fixed representative inputs and
-semantic pytest IDs, not random values or current timestamps in case names.
+The local checks verify named cases and complete outcomes, not only counts.
+They cannot issue hosted release proof. Linux core additionally requires
+all seven selected crates; the production profiles require both native
+hosts and the pinned released-writer fixture.
 
 From `extensions/vscode`:
 
@@ -476,16 +476,24 @@ and project filters, capture state, Model Details, Plan Allowance diagnostics,
 and export affordances stay readable and operable. Record any browser-specific
 meter or clipping difference before promotion.
 
+The ranking fixture must have three different leaders: Render by API cost,
+Library01 by tokens, Library04 by credits. The two leading costs look equal
+at two decimals. Verify actual names, scales and shares after each input;
+checking the selected radio alone is insufficient. See the
+[comparison decision](adr/0080-metric-aware-comparisons.md) for the required
+cutoffs, linked report checks and ledger reconciliation.
+
 ```bash
-uv run playwright install chromium firefox webkit
-uv run python scripts/generate_marketplace_screenshot.py
-uv run python scripts/generate_marketplace_screenshot.py --check
-uv run python scripts/check_allowance_ui.py
-uv run python scripts/check_speed_ui.py
-uv run python scripts/check_usage_breakdown_ui.py
-uv run python scripts/check_breakdown_overlay_ui.py
+node native/qualification/node_modules/playwright-core/cli.js install chromium firefox webkit
+uv run --locked python scripts/generate_marketplace_screenshot.py --check
+uv run --locked python scripts/run_visual_suite.py screenshots-allowance --output output/local/screenshots-allowance
+uv run --locked python scripts/run_visual_suite.py speed --output output/local/speed
+uv run --locked python scripts/run_visual_suite.py breakdown --output output/local/breakdown
+uv run --locked python scripts/run_visual_suite.py overlay --output output/local/overlay
+uv run --locked python scripts/run_visual_suite.py hover --output output/local/hover
 ```
 
+Omit `--check` only when intentionally updating the listing.
 Canonical images are `docs/marketplace/extension-usage-synthetic.png` and
 `docs/marketplace/extension-storage-synthetic.png`. The Day/Night wide/narrow
 Usage matrix is retained beside them. Neither screenshots nor fixture data may

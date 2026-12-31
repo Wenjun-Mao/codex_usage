@@ -280,7 +280,6 @@ def report_css() -> str:
       right: 0;
       bottom: 0;
       display: block;
-      min-height: 1px;
       border-radius: 2px 2px 0 0;
       background: var(--accent);
     }

@@ -4,12 +4,16 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import { get } from "node:http";
-import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
+import { readFacts } from "./expected.mjs";
 import { seed } from "./seed.mjs";
 
 const repo = resolve(import.meta.dirname, "../../..");
+const windows = process.platform === "win32";
+export const agentName = windows ? "codex-usage-agent.exe" : "codex-usage-agent";
 export const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const write = (path, data) => fs.writeFileSync(path, data, { flag: "wx", mode: 0o600 });
 
@@ -17,6 +21,7 @@ function environment(root, arm, timezone) {
   const dir = join(root, arm);
   const home = join(dir, "codex");
   const settings = join(dir, "settings");
+  const temp = windows ? dirname(root) : join(dir, "tmp");
   for (const sub of ["", "home", "codex", "codex/sessions", "settings", "tmp", "bin"]) {
     fs.mkdirSync(join(dir, sub), { mode: 0o700 });
   }
@@ -29,7 +34,9 @@ function environment(root, arm, timezone) {
     HOME: join(dir, "home"), CFFIXED_USER_HOME: join(dir, "home"), USERPROFILE: join(dir, "home"),
     CODEX_USAGE_NATIVE_SANDBOX: root, CODEX_HOME: home, CODEX_USAGE_DATA_DIR: settings,
     CODEX_CLI_PATH: join(dir, "bin", "missing"), PATH: join(dir, "bin"), TZ: "UTC",
-    TMPDIR: join(dir, "tmp"), TEMP: join(dir, "tmp"), TMP: join(dir, "tmp"), LANG: "en_US.UTF-8",
+    // Windows requires the disposable sandbox to be strictly below GetTempPath().
+    TMPDIR: temp, TEMP: temp, TMP: temp, LANG: "en_US.UTF-8",
+    ...(windows && { SystemRoot: process.env.SystemRoot, WINDIR: process.env.SystemRoot }),
   };
 }
 
@@ -86,16 +93,6 @@ async function rust(child, folder) {
   });
 }
 
-async function python(child) {
-  let result = "";
-  child.stdout.on("data", buf => { result += buf; });
-  return waitFor(child, "Reference", () => {
-    if (!result.includes("\n")) return;
-    const [port, token] = result.trim().split(" ");
-    return client(child, Number(port), token);
-  });
-}
-
 async function retire(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   const done = new Promise(resolve => child.once("exit", resolve));
@@ -107,7 +104,7 @@ async function retire(child) {
 }
 
 export async function profiles(scenario, timezone, run, packaged) {
-  const root = fs.realpathSync(fs.mkdtempSync("/tmp/cu-report-"));
+  const root = fs.realpathSync(fs.mkdtempSync(join(windows ? tmpdir() : "/tmp", "cu-report-")));
   const children = [];
   async function start(exe, args, env, stdio) {
     const child = spawn(exe, args, { cwd: root, env, stdio });
@@ -116,27 +113,29 @@ export async function profiles(scenario, timezone, run, packaged) {
     return child;
   }
   try {
-    assert.equal(fs.statSync(root).mode & 0o777, 0o700);
+    assert.ok(fs.lstatSync(root).isDirectory());
+    if (!windows) assert.equal(fs.statSync(root).mode & 0o777, 0o700);
     const marker = join(root, ".codex-usage-sandbox");
     write(marker, "codex-usage-test-v1\n");
-    assert.equal(fs.statSync(marker).mode & 0o777, 0o600);
+    assert.ok(fs.lstatSync(marker).isFile() && fs.statSync(marker).nlink === 1);
+    if (!windows) assert.equal(fs.statSync(marker).mode & 0o777, 0o600);
     const env = environment(root, "candidate", timezone);
-    const ref = environment(root, "reference", timezone);
-    const agent = join(root, "codex-usage-agent");
+    const agent = join(root, agentName);
     const pin = packaged?.pin ?? process.env.NATIVE_QUALIFY_RELEASE_SHA256;
     const source = packaged?.file ??
-      join(repo, "native/target", pin === undefined ? "debug" : "release", "codex-usage-agent");
+      join(repo, "native/target", pin === undefined ? "debug" : "release", agentName);
     assert.ok(fs.lstatSync(source).isFile());
     fs.copyFileSync(source, agent, fs.constants.COPYFILE_EXCL);
     if (pin !== undefined) assert.equal(sha(fs.readFileSync(agent)), pin, "wrong release collector");
-    fs.chmodSync(agent, 0o700);
+    if (!windows) fs.chmodSync(agent, 0o700);
     console.log(scenario, timezone, "agent", sha(fs.readFileSync(agent)));
     const child = await start(agent, ["--parent-pid", String(process.pid), "--launch-id", "b".repeat(48)],
       env, ["ignore", "ignore", "inherit"]);
     const folder = join(env.CODEX_HOME, ".codex-usage");
     const native = await rust(child, folder);
 
-    // No sessions or scheduled captures. Seed once, snapshot before either report.
+    // Capture the synthetic input before the application reads or caches it.
+    let facts;
     const db = new DatabaseSync(join(folder, "usage-ledger.sqlite3"));
     try {
       db.function("codex_usage_writer_epoch", { deterministic: true }, () => 1n);
@@ -144,34 +143,25 @@ export async function profiles(scenario, timezone, run, packaged) {
       seed(db, scenario);
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
       db.exec("COMMIT");
-      const shadow = join(ref.CODEX_HOME, ".codex-usage");
-      fs.mkdirSync(shadow, { mode: 0o700 });
-      db.prepare("VACUUM INTO ?").run(join(shadow, "usage-ledger.sqlite3"));
-      // VACUUM INTO resets journal mode; the oracle publishes while a reader is pinned.
-      const copy = new DatabaseSync(join(shadow, "usage-ledger.sqlite3"));
-      try { copy.exec("PRAGMA journal_mode=WAL"); } finally { copy.close(); }
+      facts = readFacts(db, timezone);
     } finally { db.close(); }
-    const oracle = await start(join(repo, ".venv/bin/python"), ["-B", "-I", join(import.meta.dirname, "oracle.py")],
-      ref, ["pipe", "pipe", "inherit"]);
     const advance = () => {
-      for (const arm of [ref, env]) {
-        const path = join(arm.CODEX_HOME, ".codex-usage/usage-ledger.sqlite3");
-        const writer = new DatabaseSync(path);
-        try {
-          writer.function("codex_usage_writer_epoch", { deterministic: true }, () => 1n);
-          writer.exec(`
-            BEGIN IMMEDIATE;
-            UPDATE ledger_usage_events SET input_tokens=input_tokens+1, total_tokens=total_tokens+1
-              WHERE context_id=3;
-            UPDATE ledger_meta SET value='74' WHERE key='ledger_revision';
-            COMMIT;
-          `);
-        } finally { writer.close(); }
-      }
+      const writer = new DatabaseSync(join(folder, "usage-ledger.sqlite3"));
+      try {
+        writer.function("codex_usage_writer_epoch", { deterministic: true }, () => 1n);
+        writer.exec(`
+          BEGIN IMMEDIATE;
+          UPDATE ledger_usage_events SET input_tokens=input_tokens+1, total_tokens=total_tokens+1
+            WHERE context_id=3;
+          UPDATE ledger_meta SET value='74' WHERE key='ledger_revision';
+          COMMIT;
+        `);
+        facts = readFacts(writer, timezone);
+      } finally { writer.close(); }
     };
-    await run(await python(oracle), native, advance);
+    await run(native, () => facts, advance);
   } finally {
     await Promise.all(children.map(retire));
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 }

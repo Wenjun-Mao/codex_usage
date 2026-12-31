@@ -1,8 +1,6 @@
 mod common;
 use common::*;
 use serde_json::{Value, json};
-#[path = "../../../qualification/reference_process.rs"]
-mod reference_process;
 use std::{fs, path::Path};
 
 fn invocation(id: &str) -> Value {
@@ -231,73 +229,24 @@ fn image_write_failure_rolls_back_language_and_shared_checkpoint() {
     assert_eq!(pending(&f), json!([]));
 }
 
-// Optional reference run. Neither the shipped crate nor default tests invoke Python.
-fn python(f: &mut Fixture) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap();
-    f.db = rusqlite::Connection::open_in_memory().unwrap();
-    let response = reference_process::isolated(&f.home, &f.home, None)
-        .current_dir(&f.home)
-        .env("CODEX_HOME", &f.home)
-        .args([
-            "-I",
-            "-B",
-            "-c",
-            r#"
-import sys
-from pathlib import Path
-sys.path.insert(0,sys.argv[1])
-from codex_usage.ledger_schema import open_ledger
-from codex_usage.session_cache import refresh_cached_session_data
-from codex_usage.ledger_sync import synchronize_parser_workset
-from codex_usage.session_cache_checkpoints import load_parser_checkpoint
-p = Path.cwd()/'ledger'/'db.sqlite3'
-with open_ledger(p) as db:
-    for key, path in db.execute("select file_key,path from files"):
-        assert load_parser_checkpoint(db,key,Path(path)) is not None
-r = refresh_cached_session_data([Path.cwd()/'sessions'],cache_database_path=p,
-    auto_transitions=False,max_workers=1,refresh_storage_metadata=False,
-    max_parse_bytes=16*1024**2,max_total_parse_bytes=64*1024**2,defer_full_fallback=True)
-assert r.stats.file_errors == 0, r.stats
-synchronize_parser_workset(p)
-"#,
-        ])
-        .arg(root.join("src"))
-        .output()
-        .unwrap();
-    assert!(
-        response.status.success(),
-        "{}",
-        String::from_utf8_lossy(&response.stderr)
-    );
-    f.reopen();
-}
-
 #[test]
-#[ignore = "optional isolated Python reference"]
-fn cross_writer_exact_pending_and_settled_usage_both_directions() {
+fn reopening_after_language_only_or_full_capture_preserves_exact_pending_call() {
     let mut checkpoints = vec![];
     let mut results = vec![];
-    for python_first in [true, false] {
+    for recover_first in [true, false] {
         let mut f = Fixture::new();
         let path = f.source("review");
         append(&path, &[invocation("call-1")]);
-        if python_first {
-            python(&mut f);
-        } else {
-            f.capture();
+        f.language();
+        if recover_first {
+            f.recover();
         }
+        f.reopen();
         let v = pending(&f);
         assert_eq!(v[0]["tool_call_id"], "call-1");
         checkpoints.push(v);
         append(&path, &[result("call-1"), usage()]);
-        if python_first {
-            f.language();
-        } else {
-            python(&mut f);
-        }
+        f.capture();
         assert_eq!(pending(&f), json!([]));
         assert_eq!(output(&f), 2);
         assert_eq!(
@@ -321,8 +270,7 @@ fn cross_writer_exact_pending_and_settled_usage_both_directions() {
 }
 
 #[test]
-#[ignore = "optional isolated Python reference"]
-fn python_gap_native_rebuild_then_python_suffix() {
+fn page_gap_restore_and_suffix_preserve_language_and_image_totals() {
     let mut f = Fixture::new();
     let task = "11111111-1111-4111-8111-111111111111";
     let id = "22222222-2222-4222-8222-222222222222";
@@ -355,7 +303,8 @@ fn python_gap_native_rebuild_then_python_suffix() {
             invocation("second"),
         ],
     );
-    python(&mut f);
+    f.reopen();
+    f.capture();
     assert_eq!(output(&f), 1);
     assert_eq!(pending(&f).as_array().unwrap().len(), 2);
     let total = |f: &Fixture| {
@@ -372,7 +321,8 @@ fn python_gap_native_rebuild_then_python_suffix() {
     assert_eq!(total(&f), 150);
     assert_eq!(output(&f), 3);
     append(&page, &[result("second"), tokens(5, 180)]);
-    python(&mut f);
+    f.reopen();
+    f.capture();
     assert_eq!(total(&f), 180);
     assert_eq!(output(&f), 5);
     f.ensure_private();

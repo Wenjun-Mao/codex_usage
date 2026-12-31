@@ -11,7 +11,7 @@ use usage_query::Query;
 use usage_view::digest;
 
 const NS: &str = "native-prepared:";
-const VERSION: &str = "html5";
+const VERSION: &str = "html6";
 const ROWS: i64 = 6;
 const BYTES: usize = 4 * 1024 * 1024;
 const MAX_AGE: i64 = 300_000_000;

@@ -1,6 +1,7 @@
 //! Native script-free dashboard. Every report derives from one pinned transaction.
 mod allowance;
 mod comparison;
+mod composition;
 mod coverage;
 mod economics;
 mod material;
@@ -11,6 +12,7 @@ mod styles;
 mod summary;
 mod tables;
 mod temporal;
+mod trend;
 pub use allowance::render as render_allowance;
 pub use styles::CSS;
 mod status;

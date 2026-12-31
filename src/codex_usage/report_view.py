@@ -14,6 +14,9 @@ from codex_usage.report_breakdown_view import (
     ProjectBreakdownPoint,
     build_breakdown_view,
 )
+from codex_usage.report_numbers import covered, pricing_coverage
+
+PROJECT_CHART_LIMIT = 12
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ class ReportViewModel:
     monthly_points: list[DailyPoint]
     hourly_cells: list[HourlyCell]
     breakdown_view: BreakdownView
+    cost_view: BreakdownView
     model_legend: list[ModelLegendItem]
     project_points: list[ProjectBreakdownPoint]
     project_detail_points: tuple[ProjectBreakdownPoint, ...]
@@ -108,6 +112,8 @@ def build_report_view_model(
     project_economics: ProjectEconomicsReport | None = None,
 ) -> ReportViewModel:
     breakdown_view = build_breakdown_view(breakdown)
+    cost_view = (build_breakdown_view(breakdown.cost_projection)
+                 if breakdown.cost_projection is not None else breakdown_view)
     daily_points = [_daily_point(row) for row in daily_rows]
     weekly_points, monthly_points = _build_all_history_points(
         daily_points, range_name, uses_period_trend
@@ -127,8 +133,9 @@ def build_report_view_model(
         monthly_points=monthly_points,
         hourly_cells=[cell for row in hourly_rows if (cell := _hourly_cell(row)) is not None],
         breakdown_view=breakdown_view,
+        cost_view=cost_view.by_cost(),
         model_legend=list(breakdown_view.model_legend),
-        project_points=list(breakdown_view.project_points[:12]),
+        project_points=list(breakdown_view.project_points[:PROJECT_CHART_LIMIT]),
         project_detail_points=breakdown_view.project_points,
         model_points=list(breakdown_view.model_points),
         daily_rows=daily_rows,
@@ -142,11 +149,11 @@ def build_report_view_model(
 
 def _build_kpis(total: UsageSummary) -> list[KpiCard]:
     cache_share = total.usage.cached_input_tokens / total.usage.input_tokens if total.usage.input_tokens else 0
-    priced_tokens = max(0, total.usage.total_tokens - total.cost.unpriced_tokens)
-    priced_share = priced_tokens / total.usage.total_tokens if total.usage.total_tokens else 0
-    credit_priced_tokens = max(0, total.usage.total_tokens - total.credits.unpriced_tokens)
-    credit_priced_share = credit_priced_tokens / total.usage.total_tokens if total.usage.total_tokens else 0
-    credit_detail = f"{credit_priced_share:.0%} of tokens credit-priced"
+    tokens = total.usage.total_tokens
+    cost = covered(_summary_money(total.cost.total_usd), total.cost.unpriced_tokens, tokens)
+    credit = covered(_fmt_credits(total.credits.total_credits), total.credits.unpriced_tokens, tokens)
+    priced_share = pricing_coverage(total.cost.unpriced_tokens, tokens)
+    credit_share = pricing_coverage(total.credits.unpriced_tokens, tokens)
     api_excluded_detail = "models without USD API rates"
     if total.cost.unpriced_tokens and total.credits.unpriced_tokens == 0:
         api_excluded_detail = "covered by Codex credit rates"
@@ -154,8 +161,8 @@ def _build_kpis(total: UsageSummary) -> list[KpiCard]:
         api_excluded_detail = f"{_fmt_int(total.credits.unpriced_tokens)} without credit rates"
     return [
         KpiCard("Total Tokens", _fmt_int(total.usage.total_tokens), f"{_fmt_int(total.record_count)} usage events"),
-        KpiCard("API-Equivalent Cost", _summary_money(total.cost.total_usd), f"{priced_share:.0%} of tokens priced"),
-        KpiCard("Codex Credits", _fmt_credits(total.credits.total_credits), credit_detail),
+        KpiCard("API-Equivalent Cost", cost, f"{priced_share} of tokens priced"),
+        KpiCard("Codex Credits", credit, f"{credit_share} of tokens credit-priced"),
         KpiCard("Cache Hit Share", f"{cache_share:.1%}", f"{_fmt_int(total.usage.cached_input_tokens)} cached input"),
         KpiCard("API-Excluded Tokens", _fmt_int(total.cost.unpriced_tokens), api_excluded_detail),
     ]

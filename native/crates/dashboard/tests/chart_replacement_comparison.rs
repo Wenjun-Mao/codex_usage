@@ -77,7 +77,7 @@ fn role_segments_and_mix_share_one_model_key() -> Result<()> {
             r#"class="project-role-cell project-role-cell-subagent""#,
             r#"role="group" aria-label="demo Root tasks"#,
             r#"tabindex="0" aria-label="demo, Root tasks, gpt-5.6-sol, 600 tokens, 54.5% of project"#,
-            r#"class="project-role-metric-cost">$"#,
+            r#"class="project-role-metric-cost">&lt;$0.01"#,
         ],
     );
     for label in ["Root tasks", "Subagents"] {
@@ -227,7 +227,10 @@ fn equal_token_widths_diverge_on_the_shared_dollar_scale() -> Result<()> {
     }
     let combined = report(&[event(SOL, 1000), event(LUNA, 1000)])?;
     controls(&combined);
-    assert_eq!(widths(&combined, MIX), [(100., 100.), cost]);
+    assert_eq!(
+        widths(&combined, MIX),
+        [(100., 100.), cost, cost, (100., 100.)]
+    );
     assert!(combined.contains("#compare-scale-cost:checked ~ .comparison-charts .model-mix-fill"));
     Ok(())
 }
@@ -246,7 +249,9 @@ fn unpriced_usage_has_no_cost_fill_at_either_level() -> Result<()> {
             .count(),
         2
     );
-    assert!(project.contains(r#"<span class="project-role-metric-cost">$0.00</span>"#));
+    let root = project.split("project-role-cell-subagent").next().unwrap();
+    assert!(root.contains(r#"<span class="project-role-metric-cost">Unpriced</span>"#));
+    assert!(!root.contains("$0.00"));
     Ok(())
 }
 
@@ -351,9 +356,13 @@ fn check_bar(row: &str, key: &str, g: &Group) {
         between(
             row,
             r#"class="breakdown-bar-value" role="cell">"#,
-            "</span>"
+            r#"<small class="overview-share">"#
         ),
-        format!("{tokens} | ${:.2} | {:.1} cr", total.usd, total.credits)
+        if n < 1000 {
+            format!("{tokens} | &lt;$0.01 | {:.1} cr", total.credits)
+        } else {
+            format!("{tokens} | ${:.2} | {:.1} cr", total.usd, total.credits)
+        }
     );
     let mut cells = row
         .split(r#"class="project-role-cell project-role-cell-"#)
@@ -445,12 +454,15 @@ fn top_twelve_are_the_ordered_prefix_of_all_project_details() -> Result<()> {
             })?;
             let page = db.report(&all)?;
             let html = page["html"].as_str().unwrap();
-            let groups = data.by_tokens();
             let table: Vec<_> = details(html, "project").split("<tr><td>").skip(1).collect();
-            let bars: Vec<_> = project_rows(html).collect();
-            assert_eq!((groups.len(), table.len(), bars.len()), (13, 13, 12));
-            for (i, (key, g)) in groups.into_iter().enumerate() {
-                assert_eq!(key, keys[i]);
+            let tokens = html
+                .split_once(r#"<div data-comparison-metric="tokens">"#)
+                .map_or(html, |(_, tokens)| tokens);
+            let bars: Vec<_> = project_rows(tokens).collect();
+            assert_eq!((data.projects.len(), table.len(), bars.len()), (13, 13, 12));
+            // The fixture's explicit order is the oracle for Tokens, not API cost.
+            for (i, key) in keys.iter().enumerate() {
+                let g = &data.projects[key];
                 assert_eq!(g.label, labels[i]);
                 check_detail(table[i], g);
                 if i < 12 {

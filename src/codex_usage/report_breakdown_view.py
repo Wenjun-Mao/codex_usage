@@ -4,10 +4,9 @@ from dataclasses import dataclass
 
 from codex_usage.aggregation import AggregateRow
 from codex_usage.models import TokenUsage, UsageRole
-from codex_usage.model_presentation import assign_model_color_slots
+from codex_usage.model_presentation import model_color_slot
 from codex_usage.pricing import CostBreakdown, CreditBreakdown
 from codex_usage.report_breakdown import (
-    OTHER_MODEL_KEY,
     ReportBreakdown,
     RoleModelBreakdown,
 )
@@ -49,6 +48,10 @@ class RoleGroupPoint:
     project_share: float
     project_cost_share: float
     segments: tuple[ModelSegmentPoint, ...]
+
+    @property
+    def unpriced_tokens(self) -> int:
+        return sum(segment.unpriced_tokens for segment in self.segments)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,14 +108,16 @@ class BreakdownView:
     project_points: tuple[ProjectBreakdownPoint, ...]
     model_points: tuple[ModelMixPoint, ...]
 
+    def by_cost(self) -> BreakdownView:
+        ranked = sorted(self.project_points, key=lambda p: (-p.cost_usd, p.key))
+        return BreakdownView(self.model_legend, tuple(ranked), self.model_points)
+
 
 def build_breakdown_view(breakdown: ReportBreakdown) -> BreakdownView:
-    exact_model_keys = tuple(
-        bucket.key for bucket in breakdown.visual_models if bucket.key != OTHER_MODEL_KEY
-    )
-    color_slots = assign_model_color_slots(exact_model_keys)
-    if any(bucket.key == OTHER_MODEL_KEY for bucket in breakdown.visual_models):
-        color_slots[OTHER_MODEL_KEY] = 7
+    color_slots = {
+        bucket.key: 7 if bucket.grouped else model_color_slot(bucket.key)
+        for bucket in breakdown.visual_models
+    }
     model_legend = tuple(
         ModelLegendItem(
             key=bucket.key,

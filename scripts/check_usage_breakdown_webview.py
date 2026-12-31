@@ -14,7 +14,7 @@ import time
 from urllib.parse import unquote
 
 from playwright.async_api import async_playwright
-from codex_usage.agent_settings import AgentSettings, save_agent_settings
+from release.process_state import atomic_json
 
 from check_speed_webview import disposable_command, finish_native_input, stop_owned_host, wait_cdp_endpoint
 from speed_native_target import NativeSpeedTarget, attach_speed_target, attributes, node_text, nodes, wait_native_state
@@ -22,6 +22,7 @@ from usage_breakdown_fixture import breakdown_home
 from breakdown_native_hover import check_native_hover
 from theme_native_journey import theme_journey
 from release.native import bind_evidence, prepare_extension
+from release.native_actions import validate_actions
 
 
 def decode(uri):
@@ -37,14 +38,6 @@ class BreakdownTarget(NativeSpeedTarget):
         if chart is None:
             return None
         return {"scope": attributes(chart)["data-scope"], "state": json.loads(attributes(chart)["data-state"])}
-
-    async def label_for(self, predicate):
-        for node in nodes(await self.chart()):
-            if node.get("nodeName") == "A":
-                uri = attributes(node).get("href", "")
-                if uri.startswith("command:codexUsage.navigateBreakdown?") and predicate(decode(uri)["state"]):
-                    return node_text(node)
-        raise AssertionError("Expected rendered command absent")
 
     async def screenshot(self, path):
         document = await self.document()
@@ -95,7 +88,7 @@ class BreakdownTarget(NativeSpeedTarget):
             state = await self.state(decode)
             if state and state["state"] != before["state"]:
                 assert state["state"] == args["state"]
-                return {"keyboard": True, "requested": args, "before": before, "rendered": state, "focus_origin": "CDP DOM.focus; real Enter"}
+                return {"label": label, "keyboard": True, "requested": args, "before": before, "rendered": state, "focus_origin": "CDP DOM.focus; real Enter"}
             await self.page.wait_for_timeout(100)
         raise AssertionError("Native Enter did not change the rendered mode")
 
@@ -124,9 +117,13 @@ async def main():
         home = root / "codex"
         (root / "home").mkdir()
         now = datetime.now(UTC).replace(microsecond=0)
-        breakdown_home(home, now=now, extended=True, days=12)
-        save_agent_settings(AgentSettings(str(home), capture_interval_minutes=None,
-            onboarding_complete=True, timezone="UTC"), root / "settings" / "settings.json")
+        breakdown_home(home, now=now)
+        (root / "settings").mkdir(mode=0o700)
+        atomic_json(root / "settings/settings.json", {
+            "schema_version": 1, "codex_home": str(home), "capture_interval_minutes": None,
+            "onboarding_complete": True, "timezone": "UTC", "theme": "auto",
+            "auto_project_transitions": True, "background_capture": False, "daily_update_checks": False,
+        })
         rpc = root / "synthetic-codex"
         shutil.copy2(repo / "scripts/breakdown_rpc_fixture.py", rpc)
         rpc.chmod(0o700)
@@ -171,9 +168,12 @@ async def main():
                     await target.screenshot(args.output / "native-initial.png")
                     hover = await check_native_hover(target, args.output / "native-hover-tab.png")
                     clicks = []
-                    async def click(label):
+                    async def click(label, predicate=None):
                         diagnostics["stage"] = "rendered click: " + label
-                        requested = await target.click(label, decode)
+                        def matches(uri):
+                            return uri.startswith("command:codexUsage.navigateBreakdown?") and predicate(decode(uri)["state"])
+
+                        requested = await target.click(label, decode, match_uri=matches if predicate else None)
                         target.deadline = min(deadline, time.monotonic()+15)
                         rendered = await wait_native_state(target, requested, decode, lambda s, a: s["state"] == a["state"])
                         target.deadline = deadline
@@ -195,14 +195,16 @@ async def main():
                     await target.disclose("Details")
                     assert await target.details_open()
                     await target.disclose("Inspect every day")
-                    await click(await target.label_for(lambda s: s["detail"].startswith("day:") and s["day"] == (now-timedelta(days=1)).date().isoformat()))
+                    yesterday = (now - timedelta(days=1)).date().isoformat()
+                    await click("Yesterday", lambda s: s["detail"] == f"day:{yesterday}")
                     assert await target.details_open()
                     await target.disclose("Inspect every hour occurrence")
-                    await click(await target.label_for(lambda s: s["detail"].startswith("hour:")))
+                    await click("01:00 UTC", lambda s: s["detail"] == f"hour:{yesterday}T01:00:00+00:00")
                     assert await target.details_open()
                     await click("Projects")
-                    await click(await target.label_for(lambda s: s["view"] == "time" and bool(s["project"])))
+                    await click("project-00", lambda s: s["view"] == "time" and s["project"] == "/synthetic/project-00")
                     clicks.append(await target.keyboard("Daily"))
+                    validate_actions(clicks)
                     theme = await theme_journey(target, root, args.output)
                     diagnostics["stage"] = "disconnect"
                     await finish_native_input(root, clicks, target, browser)

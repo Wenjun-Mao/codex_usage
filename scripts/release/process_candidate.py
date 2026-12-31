@@ -16,7 +16,8 @@ def pending_inputs(root):
     # release checkout. Their public entrypoints are in the trusted contract.
     optional = ("native/editor/", "native/packaging/", "native/qualification/", "native/web-adapter/")
     protected = ("src/", "scripts/", "tests/", ".github/", "extensions/vscode/", ".cargo/")
-    gates = ("native/qualification/report/", "native/qualification/windows/desktop/")
+    gates = ("native/qualification/report/", "native/qualification/windows/desktop/",
+             "native/qualification/suite/", "native/qualification/visual/")
     untracked = git("ls-files", "--others", "--exclude-standard", "-z", root=root).split("\0")
     bound = set(contract_files(root)) if any(path.startswith(optional) for path in untracked) else set()
     return [path for path in untracked if path in bound or path.startswith(protected)

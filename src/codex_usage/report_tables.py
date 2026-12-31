@@ -4,7 +4,7 @@ import html
 
 from codex_usage.aggregation import AggregateRow
 from codex_usage.report_breakdown_view import ProjectBreakdownPoint
-from codex_usage.report_numbers import format_int
+from codex_usage.report_numbers import comparison_cost, covered, format_int
 from codex_usage.report_project_economics import project_economics_css as project_economics_css
 from codex_usage.report_project_economics import (
     render_project_economics_section as render_project_economics_section,
@@ -210,8 +210,8 @@ def _project_row_html(point: ProjectBreakdownPoint) -> str:
         f'<td class="num">{format_int(usage.cached_input_tokens)}</td>'
         f'<td class="num">{format_int(usage.cache_write_input_tokens)}</td>'
         f'<td class="num">{format_int(usage.output_tokens)}</td>'
-        f'<td class="num">${point.cost.total_usd:.4f}</td>'
-        f'<td class="num">{format_credits(point.credits.total_credits)}</td>'
+        f'<td class="num">{html.escape(comparison_cost(point.cost_usd, point.unpriced_tokens, point.total_tokens, 4))}</td>'
+        f'<td class="num">{html.escape(covered(format_credits(point.total_credits), point.credit_unpriced_tokens, point.total_tokens))}</td>'
         f'<td class="num">{format_int(point.cost.unpriced_tokens)}</td>'
         f'<td class="num">{format_int(point.credits.unpriced_tokens)}</td>'
         "</tr>"
@@ -239,8 +239,8 @@ def _usage_cells(
         f'<td class="num">{format_int(cached_input_tokens)}</td>'
         f'<td class="num">{format_int(cache_write_input_tokens)}</td>'
         f'<td class="num">{format_int(output_tokens)}</td>'
-        f'<td class="num">${cost_usd:.4f}</td>'
-        f'<td class="num">{format_credits(total_credits)}</td>'
+        f'<td class="num">{html.escape(comparison_cost(cost_usd, unpriced_tokens, total_tokens, 4))}</td>'
+        f'<td class="num">{html.escape(covered(format_credits(total_credits), credit_unpriced_tokens, total_tokens))}</td>'
         f'<td class="num">{format_int(unpriced_tokens)}</td>'
         f'<td class="num">{format_int(credit_unpriced_tokens)}</td>'
         "</tr>"

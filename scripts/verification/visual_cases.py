@@ -41,7 +41,12 @@ ASSERTIONS = {
         "bounded-capture-tables", "period-keyboard-disclosures", "period-theme-layout",
         "period-current-anchor", "official-display-continuity", "all-history-issued-navigation"),
     "screenshots": ("synthetic-private-markers", "no-script-elements", "theme-layout",
-        "real-controls-tooltips", "capture-validation"),
+        "real-controls-tooltips", "capture-validation", "metric-rank-and-membership",
+        "role-shares-and-painted-widths", "visible-focus-order", "accounting-reconciliation",
+        "comparison-negative-controls", "week-month-daily-reconciliation",
+        "offline-export-tabs-and-print"),
+    "identity": ("script-disabled", "cross-chart-model-color", "model-marker-shape",
+        "small-sample-outline", "forced-colors", "issued-filter-and-navigation"),
     "economics": ("script-disabled", "per-model-metrics", "bounded-display-precision",
         "coverage-priceability-details", "real-keyboard-disclosures", "table-local-scroll",
         "sticky-model-identity", "no-page-overflow", "theme-layout"),
@@ -90,8 +95,15 @@ def expected_cases(suite):
         cases = [identity("chromium", s, t, w)
             for s, t, w in product(("usage", "storage"), THEMES, (1440, 760))]
         cases += [identity("chromium", "speed", t, 1440) for t in THEMES]
-        cases += [identity("pillow", "image-usage", t, w) for t, w in product(THEMES, (1440, 760))]
-        return cases + [identity("pillow", "image-storage", "night", 1440)]
+        cases += [identity(e, "ranking", t, w) for e, t, w in product(ENGINES, THEMES, WIDTHS)]
+        cases += [identity("chromium", "local-export", "day", w) for w in (390, 1440)]
+        cases += [identity("pngjs", "image-usage", t, w) for t, w in product(THEMES, (1440, 760))]
+        return cases + [identity("pngjs", "image-storage", "night", 1440)]
+    elif suite == "identity":
+        states = ("all-hourly", *(p + "-" + m for p, m in product(
+            ("all", "range", "project-filter"), ("cost", "tokens", "stacks"))))
+        cases = [identity(e, s, t, w) for e, s, t, w in product(ENGINES, states, THEMES, (1440, 360))]
+        return cases + [identity("chromium", "forced-colors", t, 360) for t in THEMES]
     elif suite == "economics":
         scenarios = ("within-project-model-comparison",)
     else:

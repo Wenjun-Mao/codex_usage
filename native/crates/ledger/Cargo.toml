@@ -6,6 +6,13 @@ publish.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+released-upgrade = []
+
+[[test]]
+name = "released_rollout"
+required-features = ["released-upgrade"]
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

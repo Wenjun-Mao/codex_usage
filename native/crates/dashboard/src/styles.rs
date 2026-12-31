@@ -12,4 +12,5 @@ pub const CSS: &str = concat!(
     include_str!("../styles/speed.css"),
     include_str!("../styles/chart.css"),
     include_str!("../styles/axis.css"),
+    include_str!("../styles/overview.css"),
 );

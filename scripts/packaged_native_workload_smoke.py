@@ -5,14 +5,14 @@ from hashlib import sha256
 from html import unescape
 from io import StringIO
 import json
+import os
 import re
+import subprocess
 from urllib.parse import urlencode
 
-from codex_usage.agent_paths import ledger_database_path
-from codex_usage.ledger_schema import open_ledger
+from verification.retained import read_ledger, ledger_database_path
 from collector_smoke_native import ready
 from observed_speed_fixture import AT, TOKENS, append_rows, response, write_source
-from packaged_agent_parallel_smoke import _records, full_oracle
 from release.policy import canonical, require
 
 REPORT = "/v1/report?range=all&theme=night&allowance_history=deferred"
@@ -38,7 +38,7 @@ def _audit(path, run, pid):
 
 
 def _read_run(db, run, status, reply):
-    with open_ledger(db, read_only=True) as con:
+    with read_ledger(db) as con:
         row = con.execute("select * from capture_runs order by run_id desc limit 1").fetchone()
         require(row["run_id"] == run and row["outcome"] == "success" and not row["error"]
                 and row["completed_at"] == status["last_capture_at"]
@@ -83,7 +83,6 @@ class Workload:
                       count=PER_FILE, cwd=str(project), at=_date(i)) for i in range(FILES)}
         self.count = PER_FILE
         self.sources = self.hashes()
-        self.oracle = None
         self.proof = {}
 
     def hashes(self):
@@ -99,7 +98,6 @@ class Workload:
                                        response_id=f"appended-{self.count}-{i}"))
         self.sources = self.hashes()
         self.count += 1
-        self.oracle = None
 
     def capture(self, client, desc, audit, stage, run, *, startup=False):
         reply = None if startup else client._request(desc, "POST", "/v1/capture", {})
@@ -113,11 +111,8 @@ class Workload:
         sizes = {task: path.stat().st_size for task, path in self.files.items()}
         require(offsets == sizes and status["coverage"]["captured_bytes"] == sum(sizes.values()),
                 "Native capture did not checkpoint every source to its exact end")
-        # Reuse the independent result only across byte-identical unchanged/restart captures.
-        if self.oracle is None:
-            self.oracle = full_oracle(self.home, self.root / f"oracle-{stage}.sqlite3")
-        require(len(self.oracle) == self.count * FILES and _records(self.db) == self.oracle,
-                f"Native {stage} differs from the full serial oracle")
+        subprocess.run([os.environ["NATIVE_CORPUS"], "verify-corpus", str(self.count)],
+                       cwd=self.root, check=True, timeout=60)
         self.proof[stage] = dict(row, corpus_bytes=sum(sizes.values()), checkpoint_bytes=sum(offsets.values()),
                                  oracle_equal=True)
         return row["ledger_revision"]
@@ -184,7 +179,7 @@ class Workload:
         self.verify_sources()
         wal = self.db.with_name(self.db.name + "-wal")
         require(not wal.exists() or wal.stat().st_size == 0, "Unsettled native WAL after shutdown")
-        with open_ledger(self.db, read_only=True) as con:
+        with read_ledger(self.db) as con:
             require(con.execute("pragma integrity_check").fetchone()[0] == "ok"
                     and not con.execute("pragma foreign_key_check").fetchone(),
                     "Native ledger failed integrity checks")

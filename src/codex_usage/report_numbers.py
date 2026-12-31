@@ -6,6 +6,28 @@ MAX_SUMMARY_DECIMALS = 6
 MAX_ECONOMICS_USD_DECIMALS = 9
 
 
+def covered(value: str, missing: int, tokens: int) -> str:
+    if tokens and missing == tokens:
+        return "Unpriced"
+    return value + (" known" if missing else "")
+
+
+def pricing_coverage(missing: int, tokens: int) -> str:
+    rate = f"{(tokens - missing) / tokens:.0%}" if tokens else "0%"
+    if missing and rate == "100%":
+        return ">99%"
+    if missing < tokens and rate == "0%":
+        return "<1%"
+    return rate
+
+
+def comparison_cost(amount: float, missing: int, tokens: int, places: int = 2) -> str:
+    value = f"${amount:.{places}f}"
+    if amount > 0 and value == f"${0:.{places}f}":
+        value = f"<$0.{'0' * (places - 1)}1"
+    return covered(value, missing, tokens)
+
+
 def format_int(value: int) -> str:
     return f"{value:,}"
 

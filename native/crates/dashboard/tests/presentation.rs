@@ -148,13 +148,29 @@ fn tiny_costs_keep_distinct_labels_and_accessible_comparisons() -> Result<()> {
         r#"aria-label="Average API-equivalent cost per turn" title="Average API-equivalent cost per turn">Cost / turn"#,
         r#"aria-label="Tiny &amp; Co Subagents, no usage""#,
         r#"data-role-label="Root tasks"><div class="project-role-metric">"#,
-        r#"class="chart-scroll tooltip-chart-scroll"><div class="project-breakdown-chart""#,
+        r#"class="chart-scroll tooltip-chart-scroll"><div data-comparison-metric="cost">"#,
         "0.0 credits",
         "unknown &lt;future&gt;",
         r#"aria-label="No published rate""#,
         "Cached, regular, and reported cache-write input add to Input.",
     ] {
         assert!(report.contains(text), "missing {text}");
+    }
+    // One uncached token costs more than Micro's cached + unpriced pair.
+    let (cost, tokens) = report
+        .split_once(r#"<div data-comparison-metric="tokens">"#)
+        .unwrap();
+    for (chart, first, second) in [(cost, "tiny", "micro"), (tokens, "micro", "tiny")] {
+        let matrix = chart
+            .split_once(r#"class="project-breakdown-matrix""#)
+            .unwrap()
+            .1;
+        let projects: Vec<_> = matrix
+            .split(r#"data-project-key=""#)
+            .skip(1)
+            .map(|part| part.split_once('"').unwrap().0)
+            .collect();
+        assert_eq!(projects, [first, second]);
     }
     let open = follow(&path, &base, |_| true)?;
     assert!(html(&open).contains("0 observed periods"));

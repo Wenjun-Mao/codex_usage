@@ -3,14 +3,16 @@
 Use the repository root and a clean checkout with the complete Git history.
 The original 2.14.0 source tree is an input to the migration test. These
 commands use a native Rust 1.98.0 host, its C toolchain (MSVC on Windows),
-the locked Python test environment and Node dependencies. Windows targets
+the locked release tools and Node 24 dependencies. See the
+[testing standard](../../docs/testing.md). Windows targets
 x64, macOS targets ARM64. Use a disposable user profile and synthetic data.
 
 ```sh
 uv sync --all-groups --locked
 npm ci --prefix extensions/vscode
+npm ci --prefix native/qualification --ignore-scripts
 cargo fmt --manifest-path native/Cargo.toml --all -- --check
-cargo clippy --manifest-path native/Cargo.toml --workspace --locked --all-targets --features usage-fleet/managed-export,usage-web/private-dashboard -- -D warnings
+cargo clippy --manifest-path native/Cargo.toml --workspace --locked --all-targets --features usage-fleet/managed-export,usage-web/private-dashboard,qualification,usage-ledger/released-upgrade -- -D warnings
 uv run --locked python scripts/native_notices.py --check
 node --test native/packaging/executable.test.cjs
 node --test native/private-host/test/*.test.cjs  # macOS
@@ -22,9 +24,9 @@ uv run --locked python scripts/verify-vsix-archive.py output/releases/codex-usag
 On Windows use `win32-x64` and `package:vsix:win`. Do not use a
 cross-compiled binary as proof. The release test runner exercises:
 
-- The locked workspace, recording separately any opt-in differential tests
-  not executed. Run the private reference tests only in their dedicated
-  environment. They are not counted as hosted passes.
+- Three separate groups: workspace, production admission and released upgrade.
+  Every named case in [the native inventory](suite/rust-cases.json) must
+  execute once in its group. Skips, ignores and filtered results fail.
 - The workspace run includes `usage-fleet/managed-export` and
   `usage-web/private-dashboard`. Verify [the mapped replacement tests](../../scripts/verification/rust-retirement.json)
   and target-specific reader checks by name, not just suite size. The
@@ -39,11 +41,13 @@ cross-compiled binary as proof. The release test runner exercises:
 - Executable format, imports, bundled SQLite identity, packaged ingestion,
   legacy upgrade, append, restart, export and WAL reclamation checks. These
   proofs bind to the collector actually placed in each VSIX.
-- On macOS run `node --test native/qualification/report/compare.test.mjs`
+- On both platforms run `node --test native/qualification/report/*.test.mjs`
   and `node native/qualification/report/audit.mjs --packaged` after packaging.
-  The five scenarios compare native report text, navigation, command scopes
-  and exports to the Python reference over independent synthetic snapshots.
-  This supplements the Python visual suites; it does not compare pixels.
+  Check each response against independent ledger facts and the navigation
+  and CSV contracts. Replay separately to test cache consistency. Equal
+  output alone is not evidence of correct totals. The ranking scenario
+  also checks fixed orders, omitted totals and the destination of each
+  project link. Verify visibility and bar scales in a real browser.
 
 The [platform workflow](../../.github/workflows/package-vsix.yml) also runs
 a disposable legacy service handoff, the [Windows desktop journey](windows/desktop/README.md)

@@ -1,11 +1,8 @@
-//! Synthetic evidence regressions. Only the explicitly opted-in oracle
-//! tests invoke Python; the other tests run as part of the native suite.
+//! Synthetic capture regressions on real persisted checkpoints.
 mod common;
 use common::{Fixture, append};
 use serde_json::{Value, json};
-#[path = "../../../qualification/reference_process.rs"]
-mod reference_process;
-use std::{fs, path::PathBuf};
+use std::fs;
 
 fn session(f: &Fixture) -> Value {
     json!({"type":"session_meta","timestamp":"2026-10-08T12:00:00Z",
@@ -25,81 +22,21 @@ fn total(f: &Fixture) -> i64 {
     )
 }
 
-// Same product entry points as the ingest differential suite. No CLI or service.
-fn python(f: &Fixture, fresh: bool, expected: i64) {
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap();
-    let db = if fresh {
-        "other/db.sqlite3"
-    } else {
-        "ledger/db.sqlite3"
-    };
-    let out = reference_process::isolated(&f.home, &f.home, None)
-        .current_dir(&f.home)
-        .env("CODEX_HOME", &f.home)
-        .args(["-I","-B","-c",r#"
-import sys
-from pathlib import Path
-sys.path.insert(0,sys.argv[1])
-from codex_usage.ledger_schema import open_ledger
-from codex_usage.session_cache import refresh_cached_session_data
-from codex_usage.ledger_sync import synchronize_parser_workset
-p = Path(sys.argv[2])
-with open_ledger(p):
-    pass
-r = refresh_cached_session_data([Path.cwd()/'sessions'], cache_database_path=p,
-    auto_transitions=False,max_workers=1,refresh_storage_metadata=False,
-    max_parse_bytes=16*1024**2,max_total_parse_bytes=64*1024**2,defer_full_fallback=True)
-synchronize_parser_workset(p)
-with open_ledger(p) as db:
-    assert not r.stats.file_errors
-    print(db.execute(
-      "select sum(total_tokens) from ledger_usage_events join ledger_generations using(generation_id) where status='trusted'"
-    ).fetchone()[0])
-"#])
-        .arg(repo.join("src"))
-        .arg(f.home.join(db))
-        .output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap().trim(),
-        expected.to_string()
-    );
-}
-
 #[test]
 fn valid_long_header() {
-    valid_long_header_case(false);
-}
-
-fn valid_long_header_case(oracle: bool) {
     let mut f = Fixture::new();
     let p = f.home.join("sessions/rollout-review.jsonl");
     let mut header = session(&f);
     header["payload"]["base_instructions"] = json!({"text":"X".repeat(70000)});
     append(&p, &[header, usage(100)]);
-    if oracle {
-        python(&f, true, 100);
-    }
     for _ in 0..2 {
         f.language();
-        eprintln!("header: {}", f.scalar::<String>("select error from files"));
     }
     assert_eq!(total(&f), 100);
 }
 
 #[test]
 fn repaired_suffix() {
-    repaired_suffix_case(false);
-}
-
-fn repaired_suffix_case(oracle: bool) {
     let mut f = Fixture::new();
     let p = f.home.join("sessions/rollout-review.jsonl");
     append(&p, &[session(&f), usage(100)]);
@@ -108,7 +45,6 @@ fn repaired_suffix_case(oracle: bool) {
     let end = p.metadata().unwrap().len();
     append(&p, &[usage(-1)]);
     f.language();
-    eprintln!("initial: {}", f.scalar::<String>("select error from files"));
     fs::OpenOptions::new()
         .write(true)
         .open(&p)
@@ -120,10 +56,6 @@ fn repaired_suffix_case(oracle: bool) {
         f.reopen();
         append(&p, &[usage(n)]);
         f.language();
-        eprintln!("retry: {}", f.scalar::<String>("select error from files"));
-    }
-    if oracle {
-        python(&f, true, 160);
     }
     assert_eq!(total(&f), 160);
 }
@@ -162,8 +94,7 @@ fn outside_marked_tree() {
 }
 
 #[test]
-#[ignore = "requires repository Python reference environment"]
-fn image_result_after_handoff() {
+fn image_result_settles_once_after_reopening_the_writer() {
     let mut f = Fixture::new();
     let p = f.home.join("sessions/rollout-review.jsonl");
     append(
@@ -180,11 +111,11 @@ fn image_result_after_handoff() {
         f.scalar::<String>("select outcome from ledger_image_events"),
         "attempted"
     );
-    eprintln!(
-        "pending in shared checkpoint: {}",
+    assert_eq!(
         f.scalar::<i64>(
             "select json_array_length(state_json,'$.image_capture') from parser_checkpoints"
-        )
+        ),
+        1
     );
     f.db.close().unwrap();
     f.db = rusqlite::Connection::open_in_memory().unwrap();
@@ -199,16 +130,11 @@ fn image_result_after_handoff() {
             usage(100),
         ],
     );
-    python(&f, true, 100);
-    python(&f, false, 100);
     f.reopen();
+    f.capture();
     assert_eq!(total(&f), 100);
     let handoff = f.scalar::<String>("select outcome from ledger_image_events");
     f.capture();
-    eprintln!(
-        "after returning to Rust: {}",
-        f.scalar::<String>("select outcome from ledger_image_events")
-    );
     assert_eq!(handoff, "succeeded");
     assert_eq!(
         f.scalar::<String>("select outcome from ledger_image_events"),
@@ -264,10 +190,6 @@ fn replacement_between_language_and_signals() {
 
 #[test]
 fn numeric_quota() {
-    numeric_quota_case(false);
-}
-
-fn numeric_quota_case(oracle: bool) {
     let mut f = Fixture::new();
     let p = f.home.join("sessions/rollout-review.jsonl");
     let mut point = usage(100);
@@ -275,9 +197,6 @@ fn numeric_quota_case(oracle: bool) {
     point["payload"]["rate_limits"] = json!({"plan_type":"pro","primary":{
         "used_percent":25,"window_minutes":300,"resets_at":1791468800}});
     append(&p, &[session(&f), point]);
-    if oracle {
-        python(&f, true, 100);
-    }
     f.language();
     assert_eq!(total(&f), 100);
     assert_eq!(f.scalar::<i64>("select count(*) from quota_cache"), 1);
@@ -285,26 +204,13 @@ fn numeric_quota_case(oracle: bool) {
 
 #[test]
 fn fork_header_parser_limit() {
-    fork_header_parser_limit_case(false);
-}
-
-fn fork_header_parser_limit_case(oracle: bool) {
     let mut f = Fixture::new();
     let p = f.home.join("sessions/rollout-review.jsonl");
     let mut header = session(&f);
     header["payload"]["forked_from_id"] = json!("parent");
     header["payload"]["extra"] = extra();
     append(&p, &[header, usage(100), usage(120)]);
-    if oracle {
-        python(&f, true, 20);
-    }
     let stats = usage_ingest::capture(&mut f.db, &f.home, false).unwrap();
-    eprintln!(
-        "fork errors: {} pending: {} charged: {}",
-        stats["file_errors"],
-        stats["pending_bytes"],
-        total(&f)
-    );
     assert_eq!(stats["file_errors"], 0);
     assert_eq!(total(&f), 20);
 }
@@ -319,10 +225,6 @@ fn extra() -> Value {
 
 #[test]
 fn turn_parser_limit() {
-    turn_parser_limit_case(false);
-}
-
-fn turn_parser_limit_case(oracle: bool) {
     let mut f = Fixture::new();
     let p = f.home.join("sessions/rollout-review.jsonl");
     append(
@@ -335,14 +237,7 @@ fn turn_parser_limit_case(oracle: bool) {
             usage(120),
         ],
     );
-    if oracle {
-        python(&f, true, 120);
-    }
     let stats = usage_ingest::capture(&mut f.db, &f.home, false).unwrap();
-    eprintln!(
-        "turn errors: {} pending: {}",
-        stats["file_errors"], stats["pending_bytes"]
-    );
     assert_eq!(stats["file_errors"], 0);
     assert_eq!(total(&f), 120);
     {
@@ -354,14 +249,4 @@ fn turn_parser_limit_case(oracle: bool) {
             "gpt-6.2-sol"
         );
     }
-}
-
-#[test]
-#[ignore = "requires repository Python reference environment"]
-fn replay_totals_match_independent_writer() {
-    valid_long_header_case(true);
-    repaired_suffix_case(true);
-    numeric_quota_case(true);
-    fork_header_parser_limit_case(true);
-    turn_parser_limit_case(true);
 }

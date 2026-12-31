@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 
 from .archives import extract_extension, file_identity
+from .native_actions import validate_actions
 from .policy import HOST, canonical, fingerprint, require
 
 PATCH = {"activationEvents": []}
@@ -75,14 +76,7 @@ def validate_native(evidence, hosted, manifest, package):
         and evidence["native_host"].get("commit") == HOST["commit"]
         and evidence.get("native_vscode") == HOST["version"], "Foreign native host")
     require(evidence.get("harness", {}).get("metadata_patch") == PATCH, "Undeclared native harness patch")
-    inputs = evidence.get("rendered_input", [])
-    labels = ["Tokens", "Project", "Estimated credits", "API cost", "Projects", "Estimated credits",
-        "Tokens", "Other", "Time", "Hourly", "Previous", "Next", "Credit balance", "None", "Weekly allowance", "Daily"]
-    require(len(inputs) == 21 and [item.get("label") for item in inputs[:16]] == labels
-        and inputs[18].get("label") == "Projects" and inputs[-1].get("keyboard") is True,
-        "Missing or reordered native rendered input inventory")
-    require(all(item["requested"]["state"] == item["rendered"]["state"] for item in inputs),
-        "Native command/rendered state mismatch")
+    validate_actions(evidence.get("rendered_input"))
     validate_theme_journey(evidence.get("theme_journey", {}))
     hover = evidence.get("hover_and_tab", {})
     require(hover.get("hover_within_250ms") is True and hover.get("script_disabled") is True

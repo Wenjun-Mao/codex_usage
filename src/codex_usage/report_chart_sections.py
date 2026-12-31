@@ -14,7 +14,7 @@ from codex_usage.report_tables import (
     render_project_details_table,
     render_token_accounting_details,
 )
-from codex_usage.report_view import ReportViewModel
+from codex_usage.report_view import PROJECT_CHART_LIMIT, ReportViewModel
 
 
 def render_hourly_section(view: ReportViewModel, *, incomplete: bool) -> str:
@@ -29,11 +29,33 @@ def render_hourly_section(view: ReportViewModel, *, incomplete: bool) -> str:
     )
 
 
+def _variants(cost: str, tokens: str) -> str:
+    if cost == tokens:
+        return cost
+    return (
+        f'<div data-comparison-metric="cost">{cost}</div>'
+        f'<div data-comparison-metric="tokens">{tokens}</div>'
+    )
+
+
 def render_comparison_section(view: ReportViewModel, *, project_coverage: str | None) -> str:
     incomplete = project_coverage is not None
+    cost = view.cost_view
+    projects = _variants(
+        render_project_breakdown_chart(
+            list(cost.project_points[:PROJECT_CHART_LIMIT]), list(cost.model_legend), incomplete=incomplete
+        ),
+        render_project_breakdown_chart(view.project_points, view.model_legend, incomplete=incomplete),
+    )
+    count = len(view.project_detail_points)
+    if count > PROJECT_CHART_LIMIT:
+        projects += (
+            f'<p class="muted">Top {PROJECT_CHART_LIMIT} of {count:,} projects. '
+            'All projects in Token Accounting.</p>'
+        )
     project_section = _chart_section(
         "Project Breakdown",
-        render_project_breakdown_chart(view.project_points, view.model_legend, incomplete=incomplete),
+        projects,
         render_project_details_table(
             "Project Details", view.project_detail_points, section_id="project-details", incomplete=incomplete
         ),
@@ -44,7 +66,10 @@ def render_comparison_section(view: ReportViewModel, *, project_coverage: str | 
     )
     model_section = _chart_section(
         "Model Mix",
-        render_model_mix_chart(view.model_points, incomplete=incomplete),
+        _variants(
+            render_model_mix_chart(list(cost.model_points), incomplete=incomplete),
+            render_model_mix_chart(view.model_points, incomplete=incomplete),
+        ),
         render_model_details_table(view.model_rows, incomplete=incomplete),
         section_id="model-mix",
         scroll_class="tooltip-chart-scroll",

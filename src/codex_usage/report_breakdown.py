@@ -32,6 +32,7 @@ class VisualModelBucket:
     key: str
     label: str
     exact_models: tuple[str, ...]
+    grouped: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +54,8 @@ class ReportBreakdown:
     projects: tuple[ProjectRoleModelBreakdown, ...]
     model_rows: tuple[AggregateRow, ...]
     visual_model_rows: tuple[AggregateRow, ...]
+    # Only necessary when the two metrics put different models in Other.
+    cost_projection: ReportBreakdown | None = None
 
     @property
     def project_rows(self) -> tuple[AggregateRow, ...]:
@@ -114,34 +117,38 @@ def build_report_breakdown_from_valued(
         )
         if summary.usage.total_tokens > 0
     )
-    visual_model_rows = tuple(
-        _row(bucket.key, bucket.label, summary)
-        for bucket in visual_models
-        if (summary := _models_summary(model_totals, bucket.exact_models)) is not None
-        and summary.usage.total_tokens > 0
+    keys = sorted(
+        project_totals, key=lambda key: (-project_totals[key].usage.total_tokens, key)
     )
-    projects = tuple(
-        _project_breakdown(
-            project_key,
-            project_labels[project_key],
-            project_totals[project_key],
-            project_role_model[project_key],
-            visual_models,
+
+    def project(
+        buckets: tuple[VisualModelBucket, ...], cost: ReportBreakdown | None = None
+    ) -> ReportBreakdown:
+        report = ReportBreakdown(
+            visual_models=buckets,
+            projects=tuple(
+                _project_breakdown(
+                    key, project_labels[key], project_totals[key], project_role_model[key], buckets
+                )
+                for key in keys
+            ),
+            model_rows=model_rows,
+            visual_model_rows=tuple(
+                _row(bucket.key, bucket.label, summary)
+                for bucket in buckets
+                if (summary := _models_summary(model_totals, bucket.exact_models)) is not None
+            ),
+            cost_projection=cost,
         )
-        for project_key in sorted(
-            project_totals,
-            key=lambda key: (-project_totals[key].usage.total_tokens, key),
-        )
-        if project_totals[project_key].usage.total_tokens > 0
-    )
-    report = ReportBreakdown(
-        visual_models=visual_models,
-        projects=projects,
-        model_rows=model_rows,
-        visual_model_rows=visual_model_rows,
-    )
-    _validate_breakdown(report)
-    return report
+        _validate_breakdown(report)
+        return report
+
+    cost_projection = None
+    if len(model_totals) > visual_model_limit:
+        cost_models = _visual_models(model_totals, visual_model_limit, by_cost=True)
+        if cost_models != visual_models:
+            cost_projection = project(cost_models)
+    return project(visual_models, cost_projection)
 
 
 def _accumulate(existing, value):
@@ -156,11 +163,14 @@ def _add(summary: UsageSummary | None, value: UsageSummary) -> UsageSummary:
 
 
 def _visual_models(
-    model_totals: dict[str, UsageSummary], visual_model_limit: int
+    model_totals: dict[str, UsageSummary], visual_model_limit: int, *, by_cost: bool = False
 ) -> tuple[VisualModelBucket, ...]:
     ranked_models = sorted(
         model_totals,
-        key=lambda model: (-model_totals[model].usage.total_tokens, model),
+        key=lambda model: (
+            -model_totals[model].cost.total_usd if by_cost else -model_totals[model].usage.total_tokens,
+            model,
+        ),
     )
     exact_models = sorted(
         ranked_models[:visual_model_limit],
@@ -172,11 +182,19 @@ def _visual_models(
     ]
     other_models = ranked_models[visual_model_limit:]
     if other_models:
+        # No model name is reserved, including the preferred overflow identity.
+        key = OTHER_MODEL_KEY
+        while key in model_totals:
+            key += "_"
+        label = OTHER_MODEL_LABEL
+        while label in exact_models:
+            label += " (grouped)"
         buckets.append(
             VisualModelBucket(
-                key=OTHER_MODEL_KEY,
-                label=OTHER_MODEL_LABEL,
+                key=key,
+                label=label,
                 exact_models=tuple(sorted(other_models)),
+                grouped=True,
             )
         )
     return tuple(buckets)

@@ -107,6 +107,7 @@ const cost = `
   .report-shell .daily-bar-hit:focus-visible { outline:2px solid var(--cu-link); outline-offset:-2px }
   .report-shell .chart-max-label { margin-inline:0; margin-bottom:24px; text-align:right; font-size:12px }
   @container(min-width:76px) {
+    #compare-scale-tokens:checked ~ * .daily-bar-fill[data-cost]::after { content:attr(data-tokens) }
     .daily-bar-fill[data-cost]::after {
       content:attr(data-cost); position:absolute; bottom:calc(100% + 5px); left:50%;
       transform:translateX(-50%); color:var(--cu-caption); font-size:11px;

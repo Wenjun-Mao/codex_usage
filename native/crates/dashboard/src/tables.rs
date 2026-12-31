@@ -28,8 +28,12 @@ fn row(html: &mut String, label: &str, t: &Totals, roles: Option<&[Totals; 2]>) 
         number(cached),
         number(write),
         number(output),
-        format!("${:.4}", t.usd),
-        escape(&credits(t.credits)),
+        crate::summary::cost_html(t, 4),
+        escape(&crate::summary::covered(
+            credits(t.credits),
+            t.unknown_credits,
+            total,
+        )),
         number(t.unpriced()),
         number(t.unknown_credits),
     ] {

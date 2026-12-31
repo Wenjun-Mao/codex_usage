@@ -9,6 +9,7 @@ from codex_usage.report_breakdown_view import (
     ProjectBreakdownPoint,
     RoleGroupPoint,
 )
+from codex_usage.report_numbers import comparison_cost, covered
 from codex_usage.report_view import DailyPoint, HourlyCell
 
 
@@ -34,12 +35,14 @@ def render_daily_cost_svg(
         f'role="img" aria-label="{_esc(title)}">'
     ]
     period = {"day": "day", "week": "week", "month": "month"}.get(granularity, "period")
-    chunks.append(f'<div class="chart-max-label">${max_cost:.2f} max {period}</div>')
+    max_label = comparison_cost(max_cost, 0, 0)
+    chunks.append(f'<div class="chart-max-label">{_esc(max_label)} max {period}</div>')
     chunks.append('<div class="daily-bars">')
     for index, point in enumerate(points):
-        height_pct = max(1.0, point.cost_usd / max_cost * 100)
+        height_pct = max(1.0, point.cost_usd / max_cost * 100) if point.cost_usd else 0
         main_text = point.tooltip_label or point.key
-        detail_text = f"${point.cost_usd:.4f} | {_fmt_int(point.total_tokens)} tokens"
+        cost = comparison_cost(point.cost_usd, point.unpriced_tokens, point.total_tokens, 4)
+        detail_text = f"{cost} | {_fmt_int(point.total_tokens)} tokens"
         aria_text = f"{main_text}: {detail_text.replace(' | ', ', ')}"
         chunks.append(
             '<span class="daily-bar-slot">'
@@ -111,7 +114,7 @@ def render_hourly_heatmap_html(cells: list[HourlyCell], *, incomplete: bool = Fa
             heat_class = _heat_class(value / max_cost if max_cost else 0)
             main_text = f"{day} {hour:02d}:00"
             detail_text = (
-                f"${value:.4f} | {_fmt_int(cell.total_tokens)} tokens"
+                f"{comparison_cost(value, cell.unpriced_tokens, cell.total_tokens, 4)} | {_fmt_int(cell.total_tokens)} tokens"
                 if cell
                 else ("No verified usage" if incomplete else "No usage")
             )
@@ -137,7 +140,7 @@ def _empty_usage(title: str, incomplete: bool, interval: str = "") -> str:
 def render_project_breakdown_chart(
     points: list[ProjectBreakdownPoint], legend: list[ModelLegendItem], *, incomplete: bool = False
 ) -> str:
-    title = "Top projects by total tokens"
+    title = "Top projects by selected metric"
     if not points:
         return _empty_usage(title, incomplete)
 
@@ -176,7 +179,7 @@ def render_project_breakdown_chart(
 
 
 def render_model_mix_chart(points: list[ModelMixPoint], *, incomplete: bool = False) -> str:
-    title = "Model mix by total tokens"
+    title = "Model mix by selected metric"
     if not points:
         return _empty_usage(title, incomplete)
 
@@ -186,7 +189,7 @@ def render_model_mix_chart(points: list[ModelMixPoint], *, incomplete: bool = Fa
     for point in points:
         token_width = point.total_tokens / max_tokens * 100
         cost_width = point.cost_usd / max_cost_usd * 100 if max_cost_usd else 0
-        detail = _model_detail(point)
+        detail = _detail_text(point)
         aria = f"{point.label}, {detail.replace(' | ', ', ')}"
         chunks.append(
             '<div class="model-mix-row">'
@@ -214,6 +217,7 @@ def _render_role_cell(
     label = "Root tasks" if role_name == "root" else "Subagents"
     role_class = f"project-role-cell-{role_name}"
     if role is None:
+        share = "0.0%" if point.cost_usd else "N/A"
         aria = f"{point.label} {label}, no usage"
         return (
             f'<div class="project-role-cell {role_class}" role="cell" '
@@ -223,7 +227,7 @@ def _render_role_cell(
             '<span aria-hidden="true">|</span><span class="project-role-metric-cost">$0.00</span>'
             '<span aria-hidden="true">|</span>'
             '<span class="project-role-share project-role-token-share">0.0%</span>'
-            '<span class="project-role-share project-role-cost-share">0.0%</span>'
+            f'<span class="project-role-share project-role-cost-share">{share}</span>'
             "</div>"
             '<div class="project-role-track"></div>'
             "</div>"
@@ -231,15 +235,16 @@ def _render_role_cell(
 
     token_width = role.total_tokens / max_tokens * 100 if max_tokens else 0
     cost_width = role.cost_usd / max_cost_usd * 100 if max_cost_usd else 0
+    cost = comparison_cost(role.cost_usd, role.unpriced_tokens, role.total_tokens)
     return (
         f'<div class="project-role-cell {role_class}" role="cell" '
         f'data-role-label="{_esc(label)}">'
         '<div class="project-role-metric">'
         f'<span class="project-role-metric-total">{_fmt_compact(role.total_tokens)}</span>'
-        f'<span aria-hidden="true">|</span><span class="project-role-metric-cost">${role.cost_usd:.2f}</span>'
+        f'<span aria-hidden="true">|</span><span class="project-role-metric-cost">{_esc(cost)}</span>'
         '<span aria-hidden="true">|</span>'
         f'<span class="project-role-share project-role-token-share">{role.project_share:.1%}</span>'
-        f'<span class="project-role-share project-role-cost-share">{role.project_cost_share:.1%}</span>'
+        f'<span class="project-role-share project-role-cost-share">{_cost_share(point, role)}</span>'
         "</div>"
         '<div class="project-role-track">'
         f'<div class="project-role-fill" style="--token-width:{token_width:.4f}%;--cost-width:{cost_width:.4f}%">'
@@ -251,8 +256,8 @@ def _render_role_cell(
 def _render_role_group(point: ProjectBreakdownPoint, role: RoleGroupPoint) -> str:
     role_aria = (
         f"{point.label} {role.label}, {_fmt_int(role.total_tokens)} tokens, "
-        f"${role.cost_usd:.4f}, {role.project_share:.1%} of project tokens, "
-        f"{role.project_cost_share:.1%} of project API cost"
+        f"{comparison_cost(role.cost_usd, role.unpriced_tokens, role.total_tokens, 4)}, "
+        f"{role.project_share:.1%} of project tokens, {_contribution(point, role)}"
     )
     segments = []
     for segment in role.segments:
@@ -261,7 +266,7 @@ def _render_role_group(point: ProjectBreakdownPoint, role: RoleGroupPoint) -> st
         )
         cost_width = segment.cost_usd / role.cost_usd * 100 if role.cost_usd else 0
         tooltip_title = f"{point.label} · {role.label} · {segment.label}"
-        tooltip_detail = _segment_detail(segment)
+        tooltip_detail = _detail_text(segment, point)
         segment_aria = f"{point.label}, {role.label}, {segment.label}, {tooltip_detail.replace(' | ', ', ')}"
         segments.append(
             f'<span class="model-segment model-color-slot-{segment.color_slot}" '
@@ -288,32 +293,24 @@ def _render_model_legend(legend: list[ModelLegendItem]) -> str:
     return f'<div class="model-legend" aria-label="Model colors">{items}</div>'
 
 
-def _segment_detail(segment: ModelSegmentPoint) -> str:
-    return _detail_text(
-        total_tokens=segment.total_tokens,
-        project_share=segment.project_share,
-        project_cost_share=segment.project_cost_share,
-        cost_usd=segment.cost_usd,
-        total_credits=segment.total_credits,
-        unpriced_tokens=segment.unpriced_tokens,
-        credit_unpriced_tokens=segment.credit_unpriced_tokens,
-    )
+def _cost_share(project: ProjectBreakdownPoint, part: RoleGroupPoint | ModelSegmentPoint) -> str:
+    if not project.cost_usd or part.unpriced_tokens == part.total_tokens:
+        return "N/A"
+    return f"{part.project_cost_share:.1%}"
 
 
-def _model_detail(point: ModelMixPoint) -> str:
-    return _detail_text(
-        total_tokens=point.total_tokens,
-        project_share=None,
-        project_cost_share=None,
-        cost_usd=point.cost_usd,
-        total_credits=point.total_credits,
-        unpriced_tokens=point.unpriced_tokens,
-        credit_unpriced_tokens=point.credit_unpriced_tokens,
-    )
+def _contribution(project: ProjectBreakdownPoint, part: RoleGroupPoint | ModelSegmentPoint) -> str:
+    pct = _cost_share(project, part)
+    if pct == "N/A":
+        return "Project API cost share unavailable"
+    known = "known " if project.unpriced_tokens else ""
+    return f"{pct} of {known}project API cost"
 
 
 def _breakdown_value(point: ProjectBreakdownPoint | ModelMixPoint) -> str:
-    value = f"{_fmt_compact(point.total_tokens)} | ${point.cost_usd:.2f} | {_fmt_credits(point.total_credits)} cr"
+    cost = comparison_cost(point.cost_usd, point.unpriced_tokens, point.total_tokens)
+    credits = covered(_fmt_credits(point.total_credits), point.credit_unpriced_tokens, point.total_tokens)
+    value = f"{_fmt_compact(point.total_tokens)} | {cost} | {credits} cr"
     if point.unpriced_tokens:
         value += f" | {_fmt_compact(point.unpriced_tokens)} API excl."
     if point.credit_unpriced_tokens:
@@ -322,26 +319,20 @@ def _breakdown_value(point: ProjectBreakdownPoint | ModelMixPoint) -> str:
 
 
 def _detail_text(
-    *,
-    total_tokens: int,
-    project_share: float | None,
-    project_cost_share: float | None,
-    cost_usd: float,
-    total_credits: float,
-    unpriced_tokens: int,
-    credit_unpriced_tokens: int,
+    part: ModelMixPoint | ModelSegmentPoint, project: ProjectBreakdownPoint | None = None
 ) -> str:
-    detail = f"{_fmt_int(total_tokens)} tokens"
-    if project_share is not None:
-        detail += f" | {project_share:.1%} of project tokens"
-    detail += f" | ${cost_usd:.4f}"
-    if project_cost_share is not None:
-        detail += f" | {project_cost_share:.1%} of project API cost"
-    detail += f" | {_fmt_credits(total_credits)} credits"
-    if unpriced_tokens:
-        detail += f" | {_fmt_int(unpriced_tokens)} API-excluded"
-    if credit_unpriced_tokens:
-        detail += f" | {_fmt_int(credit_unpriced_tokens)} without credit rates"
+    detail = f"{_fmt_int(part.total_tokens)} tokens"
+    if isinstance(part, ModelSegmentPoint):
+        detail += f" | {part.project_share:.1%} of project tokens"
+    detail += f" | {comparison_cost(part.cost_usd, part.unpriced_tokens, part.total_tokens, 4)}"
+    if project is not None and isinstance(part, ModelSegmentPoint):
+        detail += f" | {_contribution(project, part)}"
+    credits = covered(_fmt_credits(part.total_credits), part.credit_unpriced_tokens, part.total_tokens)
+    detail += f" | {credits} credits"
+    if part.unpriced_tokens:
+        detail += f" | {_fmt_int(part.unpriced_tokens)} API-excluded"
+    if part.credit_unpriced_tokens:
+        detail += f" | {_fmt_int(part.credit_unpriced_tokens)} without credit rates"
     return detail
 
 

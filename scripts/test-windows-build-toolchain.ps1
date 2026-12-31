@@ -1,6 +1,6 @@
 # Required native package preflight. Parses the real scripts and exercises
 # environment policy with mocks; it does not compile or require installed MSVC.
-# Windows execution is separate from portable pytest/source-contract coverage.
+# Windows execution is separate from portable release-tool contract coverage.
 $ErrorActionPreference = "Stop"
 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {

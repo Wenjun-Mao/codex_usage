@@ -157,6 +157,8 @@ pub fn fit(
     complete: bool,
 ) -> Result<Vec<Value>> {
     ensure!(anchors.len() == cycles.len(), "missing series");
+    #[cfg(feature = "work-counters")]
+    crate::work::record(|c| c.pace_fits += 1);
     let mut latest = 0.0_f64;
     for w in windows {
         latest = latest.max(seconds(micros(w["end"].as_str().unwrap())?));

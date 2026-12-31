@@ -77,7 +77,7 @@ fn incomplete_and_tiny_marks_use_full_escaped_composition() -> Result<()> {
         }
         let s = today()?;
         let (html, nav) = show(db, &s, None)?;
-        let details = "gpt-5.4: $0.31; gpt-6.1-sol: $0.000002; unknown&lt;model&gt;: $0; codex-auto-review: $0";
+        let details = "gpt-5.4: $0.31; gpt-6.1-sol: $0.000002; unknown&lt;model&gt;: Unpriced; codex-auto-review: API-excluded";
         let ctx = "2026-12-17 00:00:00 -0500";
         let marks = descs(&html);
         assert_eq!(marks[0], format!("{ctx} | gpt-5.4: $0.31 | {details}"));
@@ -92,7 +92,7 @@ fn incomplete_and_tiny_marks_use_full_escaped_composition() -> Result<()> {
         assert!(html.contains(&format!("Inspect {ctx} | Known total $0.31 | {details} | Unknown or API-excluded values; not zero")));
         let state = action(&nav, json!({"metric":"credits"}));
         let (html, _) = show(db, &s, Some(&state))?;
-        assert!(descs(&html)[2].ends_with("unknown&lt;model&gt;: 0 credits; codex-auto-review: 0 credits | Unknown estimated credits; not known zero"));
+        assert!(descs(&html)[2].ends_with("unknown&lt;model&gt;: Unpriced; codex-auto-review: 0 credits | Unknown estimated credits; not known zero"));
         assert!(!html.contains("unknown<model>"));
         Ok(())
     })

@@ -6,6 +6,9 @@ publish.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+work-counters = []
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
@@ -19,3 +22,4 @@ rusqlite.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+usage-ledger.workspace = true

@@ -60,18 +60,14 @@ fn fixture(path: &Path) -> Result<()> {
     // helper's stderr carries protocol frames, never the test harness banner.
     fs::write(
         path,
-        "@echo off\r\nif not \"%~1 %~2\"==\"app-server --stdio\" exit /b 1\r\n\"%PROBE_FIXTURE%\" --exact windows_server --nocapture 2>&1 1>nul\r\n",
+        "@echo off\r\nif not \"%~1 %~2\"==\"app-server --stdio\" exit /b 1\r\nset \"PROBE_CHILD=server\"\r\n\"%PROBE_FIXTURE%\" --exact successful_probe_persists_only_metadata_then_failed_override_is_stale --nocapture 2>&1 1>nul\r\n",
     )?;
     Ok(())
 }
 
 #[cfg(windows)]
-#[test]
 fn windows_server() -> Result<()> {
     use std::io::{self, BufRead};
-    if std::env::var("PROBE_CHILD").as_deref() != Ok("synthetic") {
-        return Ok(());
-    }
     let mut input = io::stdin().lock().lines();
     for (method, reply) in [
         ("initialize", r#"{"id":1,"result":{}}"#),
@@ -112,7 +108,11 @@ fn run(home: &Path, scenario: &str) -> Result<Value> {
         .env("CODEX_CLI_PATH", &path)
         .env("PROBE_CHILD", "synthetic")
         .current_dir(home)
-        .args(["--exact", "synthetic_capture", "--nocapture"]);
+        .args([
+            "--exact",
+            stringify!(successful_probe_persists_only_metadata_then_failed_override_is_stale),
+            "--nocapture",
+        ]);
     #[cfg(windows)]
     cmd.env("PROBE_FIXTURE", std::env::current_exe()?);
     #[cfg(windows)]
@@ -133,11 +133,7 @@ fn run(home: &Path, scenario: &str) -> Result<Value> {
     )?)
 }
 
-#[test]
 fn synthetic_capture() -> Result<()> {
-    if std::env::var("PROBE_CHILD").as_deref() != Ok("synthetic") {
-        return Ok(());
-    }
     let root = std::env::current_dir()?;
     let exe = root.join(if cfg!(windows) { "fake.cmd" } else { "fake" });
     assert_eq!(std::env::var_os("CODEX_CLI_PATH").unwrap(), exe.as_os_str());
@@ -157,6 +153,15 @@ fn sandbox() -> Result<tempfile::TempDir> {
 
 #[test]
 fn successful_probe_persists_only_metadata_then_failed_override_is_stale() -> Result<()> {
+    if let Ok(role) = std::env::var("PROBE_CHILD") {
+        assert_eq!(std::env::args().nth(1).as_deref(), Some("--exact"));
+        return match role.as_str() {
+            "synthetic" => synthetic_capture(),
+            #[cfg(windows)]
+            "server" => windows_server(),
+            _ => panic!("unknown probe child"),
+        };
+    }
     let root = sandbox()?;
     #[cfg(windows)]
     let home = usage_profile::canonical(root.path())?;

@@ -1,3 +1,4 @@
+use crate::amount::Coverage;
 use crate::{
     calendar::Bucket,
     detail::Row,
@@ -7,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
 };
-use usage_query::{BreakdownCell, Group, Totals, Usage};
+use usage_query::{BreakdownCell, Group, RankBy, Totals, Usage};
 use usage_view::{color, compact, decimal, escape};
 
 pub const COLORS: [&str; 7] = [
@@ -19,14 +20,6 @@ pub fn metric(t: &Totals, unit: &str) -> f64 {
         "tokens" => t.total() as f64,
         "credits" => t.credits,
         _ => t.usd,
-    }
-}
-
-pub fn unknown(t: &Totals, unit: &str) -> bool {
-    match unit {
-        "tokens" => false,
-        "credits" => t.unknown_credits != 0,
-        _ => t.unknown_usd != 0,
     }
 }
 
@@ -43,21 +36,62 @@ pub struct Ranking<'a> {
     pub other: BTreeSet<&'a str>,
     rest: Vec<(&'a str, &'a Group)>,
 }
+#[test]
+fn explorer_cutoff_uses_exact_selected_units() {
+    let mut data = Usage::default();
+    let boundary = 1_i64 << 53;
+    let core = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];
+    for key in core.into_iter().rev() {
+        let t = &mut data.projects.entry(key.into()).or_default().total;
+        t.tokens[5] = boundary + 2;
+        t.usd = 3.;
+        t.credits = 4.;
+    }
+    for (key, count, usd, credits) in [
+        ("z", boundary + 1, 1., 1.),
+        ("a", boundary, 20., 0.),
+        ("b", boundary - 1, 0., 20.),
+    ] {
+        let t = &mut data.projects.entry(key.into()).or_default().total;
+        t.tokens[5] = count;
+        t.usd = usd;
+        t.credits = credits;
+        for (unit, first, tail) in [
+            ("tokens", None, &["z", "a", "b"][..]),
+            ("cost", Some("a"), &["z", "b"][..]),
+            ("credits", Some("b"), &["z", "a"][..]),
+        ] {
+            let order: Vec<_> = first
+                .into_iter()
+                .chain(core)
+                .chain(tail.iter().copied())
+                .filter(|k| data.projects.contains_key(*k))
+                .collect();
+            let (top, rest) = order.split_at(10);
+            let rank = Ranking::new(&data, unit);
+            assert_eq!(
+                rank.top.iter().map(|r| r.0).collect::<Vec<_>>(),
+                top,
+                "{unit}"
+            );
+            assert_eq!(
+                rank.rest.iter().map(|r| r.0).collect::<Vec<_>>(),
+                rest,
+                "{unit}"
+            );
+            assert_eq!(rank.other, rest.iter().copied().collect());
+        }
+    }
+}
+
 impl<'a> Ranking<'a> {
     pub fn new(data: &'a Usage, unit: &str) -> Self {
-        let mut top = data
-            .projects
-            .iter()
-            .map(|(p, g)| (p.as_str(), g))
-            .collect::<Vec<_>>();
-        top.sort_unstable_by(|(a, x), (b, y)| {
-            let order = if unit == "tokens" {
-                y.total.total().cmp(&x.total.total())
-            } else {
-                metric(&y.total, unit).total_cmp(&metric(&x.total, unit))
-            };
-            order.then_with(|| a.cmp(b))
-        });
+        let mut top = match unit {
+            "tokens" => RankBy::Tokens,
+            "credits" => RankBy::Credits,
+            _ => RankBy::ApiCost,
+        }
+        .projects(data);
         let rest = top.split_off(10.min(top.len()));
         let other = rest.iter().map(|&(k, _)| k).collect();
         Self { top, other, rest }
@@ -146,22 +180,22 @@ fn rank<'a>(
             color(name),
             escape(label),
             escape(name),
-            escape(&compact(v, unit, true))
+            escape(&Coverage::of(total, unit).label(compact(v, unit, true)))
         )
         .unwrap();
     }
     let v = metric(t, unit);
-    let missing = if unknown(t, unit) { " + unknown" } else { "" };
-    let excluded = if unit == "cost" && t.excluded != 0 {
-        " + excluded"
+    let rates = Coverage::of(t, unit);
+    let title = if unit == "cost" {
+        usage_view::money(v)
     } else {
-        ""
+        decimal(v, 2, false)
     };
     write!(
         out,
-        r#"</div><strong title="{}">{}{missing}{excluded}</strong></div>"#,
-        escape(&decimal(v, 2, false)),
-        escape(&compact(v, unit, true))
+        r#"</div><strong title="{}">{}</strong></div>"#,
+        escape(&rates.label(title)),
+        escape(&rates.label(compact(v, unit, true)))
     )
     .unwrap();
     out
@@ -182,17 +216,17 @@ pub fn display(v: f64, unit: &str) -> String {
 
 #[derive(Default)]
 pub struct Bar<'a> {
-    pub segments: Vec<(Key<'a>, f64)>,
+    pub segments: Vec<(Key<'a>, f64, Coverage)>,
     pub total: f64,
-    pub incomplete: bool,
+    pub coverage: Coverage,
     pub details: String,
 }
 
 // Match sum(values.values()) in the reference chart. This only affects
 // the displayed total, its hit area and axis; no segment is rounded.
-fn stack_total(parts: &[(Key<'_>, f64)]) -> f64 {
+fn stack_total(parts: &[(Key<'_>, f64, Coverage)]) -> f64 {
     let (mut total, mut correction) = (0., 0.);
-    for &(_, value) in parts {
+    for &(_, value, _) in parts {
         let next = total + value;
         correction += if total >= value {
             (total - next) + value
@@ -206,8 +240,8 @@ fn stack_total(parts: &[(Key<'_>, f64)]) -> f64 {
 
 #[test]
 fn contributions_on_a_tick_do_not_inflate_the_axis() {
-    let parts = [(Some("segment"), 0.1); 15];
-    assert!(parts.iter().map(|(_, v)| *v).sum::<f64>() > 1.5);
+    let parts = [(Some("segment"), 0.1, Coverage::default()); 15];
+    assert!(parts.iter().map(|(_, v, _)| *v).sum::<f64>() > 1.5);
     assert_eq!(stack_total(&parts), 1.5);
     assert_eq!(crate::axis::ceiling(stack_total(&parts)), 1.5);
 }
@@ -230,7 +264,8 @@ impl<'a> Bar<'a> {
         for (&key, cell) in parts {
             let t = &cell.total;
             let value = metric(t, unit);
-            bar.incomplete |= unknown(t, unit) || unit == "cost" && t.excluded != 0;
+            let rates = Coverage::of(t, unit);
+            bar.coverage.merge(rates);
             if !bar.details.is_empty() {
                 bar.details += "; ";
             }
@@ -238,17 +273,18 @@ impl<'a> Bar<'a> {
                 bar.details,
                 "{}: {}",
                 legend[&Some(key)].name,
-                display(value, unit)
+                rates.label(display(value, unit))
             )
             .unwrap();
             if group_other && ranking.other.contains(key) {
                 let index = *other_index.get_or_insert_with(|| {
-                    bar.segments.push((None, 0.));
+                    bar.segments.push((None, 0., Coverage::default()));
                     bar.segments.len() - 1
                 });
                 bar.segments[index].1 += value;
+                bar.segments[index].2.merge(rates);
             } else {
-                bar.segments.push((Some(key), value));
+                bar.segments.push((Some(key), value, rates));
             }
         }
         bar.total = stack_total(&bar.segments);
@@ -347,7 +383,7 @@ impl<'a> Composition<'a> {
         if !models {
             let visible = bars
                 .iter()
-                .flat_map(|b| b.segments.iter().map(|&(k, _)| k))
+                .flat_map(|b| b.segments.iter().map(|&(k, _, _)| k))
                 .collect::<BTreeSet<_>>();
             legend.retain(|k, _| visible.contains(k));
         }

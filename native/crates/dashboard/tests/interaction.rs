@@ -320,6 +320,24 @@ fn worker_reuses_only_verified_deferred_results() -> Result<()> {
     assert_eq!(first["cache_hit"], false);
     let hit = worker(&path, &q, 1)?;
     assert_eq!(hit["cache_hit"], true);
+    let db = usage_ledger::open_writer(&path)?;
+    let proof: String = db.query_row(
+        "SELECT pricing_revision FROM rendered_reports WHERE cache_key GLOB 'native-prepared:*'",
+        [],
+        |row| row.get(0),
+    )?;
+    // Token-selected cost charts were valid under html5, even at this ledger revision.
+    assert!(!proof.starts_with("html5:"));
+    db.execute(
+        "UPDATE rendered_reports SET pricing_revision='html5:' || substr(pricing_revision, 7)
+                WHERE cache_key GLOB 'native-prepared:*'",
+        [],
+    )?;
+    let rebuilt = worker(&path, &q, 2)?;
+    assert_eq!(rebuilt["cache_hit"], false);
+    assert_eq!(rebuilt["ledger_revision"], first["ledger_revision"]);
+    assert_eq!(rebuilt["html"], first["html"]);
+    assert_eq!(worker(&path, &q, 3)?["cache_hit"], true);
     for key in [
         "html",
         "allowance_navigation",
@@ -331,7 +349,6 @@ fn worker_reuses_only_verified_deferred_results() -> Result<()> {
     }
     assert_eq!(worker(&path, &q, -1)?["cache_hit"], false);
     assert_eq!(worker(&path, &q, 299)?["cache_hit"], false);
-    let db = usage_ledger::open_writer(&path)?;
     db.execute("UPDATE rendered_reports SET html=replace(html,'1,290','1,999') WHERE cache_key GLOB 'native-prepared:*'",[])?;
     let repair = worker(&path, &q, 300)?;
     assert_eq!(repair["cache_hit"], false);

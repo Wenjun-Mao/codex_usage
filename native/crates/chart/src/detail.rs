@@ -63,18 +63,28 @@ pub fn table<'a>(
         } else {
             escape(row.label) + " · No selected-range usage"
         };
-        let mut cost = String::from("$") + &escape(&decimal(t.usd, 2, false));
+        let api = crate::amount::Coverage::of(t, "cost");
+        let mut cost = if api.unavailable() {
+            api.label(String::new())
+        } else {
+            escape(&usage_view::money(t.usd))
+        };
         if t.unknown_usd > 0 {
             write!(cost, " + unknown ({} tokens)", number(t.unknown_usd)).unwrap();
         }
         if t.excluded > 0 {
             write!(cost, "; API-excluded review tokens {}", number(t.excluded)).unwrap();
         }
-        let mut credits = escape(&decimal(t.credits, 2, false));
+        let cr = crate::amount::Coverage::of(t, "credits");
+        let mut credits = if cr.unavailable() {
+            cr.label(String::new())
+        } else {
+            escape(&decimal(t.credits, 2, false))
+        };
         if t.unknown_credits > 0 {
             write!(credits, " + unknown ({} tokens)", number(t.unknown_credits)).unwrap();
         }
-        let pp = fit.denominator.map_or_else(
+        let pp = fit.denominator.filter(|_| !api.incomplete()).map_or_else(
             || "Unavailable".into(),
             |d| {
                 format!(

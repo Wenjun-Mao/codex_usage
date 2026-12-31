@@ -88,8 +88,29 @@ impl BreakdownCell {
     }
 }
 
+/// Trend buckets retain only the measures needed by both overview surfaces.
+/// Accumulate roles independently so small costs survive a large sibling.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Measure {
+    pub tokens: i64,
+    pub usd: f64,
+    pub unpriced: i64,
+}
+
+impl Measure {
+    fn add(&mut self, t: &Totals) {
+        self.tokens += t.total();
+        self.usd += t.usd;
+        self.unpriced += t.unpriced();
+    }
+}
+
+pub type RoleSplit = [Measure; 2];
+
 #[derive(Default, Debug)]
 pub struct Day {
+    pub roles: RoleSplit,
+    pub hourly_roles: BTreeMap<(u32, i32), RoleSplit>,
     pub total: Totals,
     pub roots: Set<String>,
     pub subs: Set<String>,
@@ -109,26 +130,46 @@ pub struct Usage {
     pub agent_roles: ByName<Totals>,
 }
 
+#[derive(Clone, Copy)]
+pub enum RankBy {
+    Tokens,
+    ApiCost,
+    Credits,
+}
+
+impl RankBy {
+    // Rank before any view-specific cutoff. Ties use identity, never display text,
+    // formatted amounts or insertion order. Partial amounts are known subtotals.
+    fn ordered<T>(self, groups: &ByName<T>, total: impl Fn(&T) -> &Totals) -> Vec<(&str, &T)> {
+        let mut rows: Vec<_> = groups.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        rows.sort_unstable_by(|(ka, a), (kb, b)| {
+            let (x, y) = (total(a), total(b));
+            let order = match self {
+                Self::Tokens => y.total().cmp(&x.total()),
+                Self::ApiCost => y.usd.total_cmp(&x.usd),
+                Self::Credits => y.credits.total_cmp(&x.credits),
+            };
+            order.then_with(|| ka.cmp(kb))
+        });
+        rows
+    }
+
+    pub fn projects(self, data: &Usage) -> Vec<(&str, &Group)> {
+        self.ordered(&data.projects, |g| &g.total)
+    }
+
+    pub fn models(self, data: &Usage) -> Vec<(&str, &Model)> {
+        self.ordered(&data.all.models, |g| &g.total)
+    }
+}
+
 impl Usage {
     pub fn by_tokens(&self) -> Vec<(&str, &Group)> {
-        let mut projects = self
-            .projects
-            .iter()
-            .map(|(k, v)| (k.as_str(), v))
-            .collect::<Vec<_>>();
-        projects.sort_by_key(|(k, v)| (std::cmp::Reverse(v.total.total()), *k));
-        projects
+        RankBy::Tokens.projects(self)
     }
 
     pub fn models(&self) -> Vec<(&str, &Model)> {
-        let mut m = self
-            .all
-            .models
-            .iter()
-            .map(|(k, v)| (k.as_str(), v))
-            .collect::<Vec<_>>();
-        m.sort_by_key(|(k, v)| (std::cmp::Reverse(v.total.total()), *k));
-        m
+        RankBy::Tokens.models(self)
     }
 }
 
@@ -166,6 +207,8 @@ pub fn summarize_interval(
         day.total.add(&e.value);
         day.hours.entry(t.hour()).or_default().add(&e.value);
         let slot = (t.hour(), t.offset().fix().local_minus_utc());
+        day.roles[e.sub as usize].add(&e.value);
+        day.hourly_roles.entry(slot).or_default()[e.sub as usize].add(&e.value);
         let cells = day.occurrences.entry(slot).or_default();
         obtain(obtain(cells, &e.project.key), e.model).add(&e.value, ordinal);
         let task = tasks.get(e.task).context("missing ledger task metadata")?;

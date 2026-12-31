@@ -1,5 +1,5 @@
 use std::fmt::Write;
-use usage_query::{Selection, Usage};
+use usage_query::{Selection, Totals, Usage};
 use usage_view::{credits, escape, money, number};
 
 // These chart and economics labels use fixed binary-float rounding, unlike
@@ -20,6 +20,37 @@ pub fn share(actual: f64, total: f64) -> f64 {
     }
 }
 
+pub fn covered(value: String, missing: i64, tokens: i64) -> String {
+    if tokens > 0 && missing == tokens {
+        return "Unpriced".into();
+    }
+    if missing > 0 {
+        return format!("{value} known");
+    }
+    value
+}
+
+pub fn fixed_cost_html(usd: f64, missing: i64, tokens: i64, places: usize) -> String {
+    let mut value = format!("${usd:.places$}");
+    if usd > 0. && value == format!("${:.places$}", 0.) {
+        value = format!("<$0.{}1", "0".repeat(places - 1));
+    }
+    escape(&covered(value, missing, tokens))
+}
+
+pub fn cost_html(t: &Totals, places: usize) -> String {
+    fixed_cost_html(t.usd, t.unpriced(), t.total(), places)
+}
+
+fn coverage(missing: i64, total: i64) -> String {
+    let s = format!("{:.0}%", share((total - missing) as f64, total as f64));
+    match s.as_str() {
+        "100%" if missing > 0 => ">99%".into(),
+        "0%" if missing < total => "<1%".into(),
+        _ => s,
+    }
+}
+
 pub fn kpis(data: &Usage, s: &Selection, partial: bool) -> String {
     let t = &data.all.total;
     let [input, cached, _, _, _, total] = t.tokens;
@@ -36,24 +67,21 @@ pub fn kpis(data: &Usage, s: &Selection, partial: bool) -> String {
         ),
         (
             "API-Equivalent Cost",
-            money(t.usd),
-            format!(
-                "{:.0}% of tokens priced",
-                share((total - t.unpriced()) as f64, total as f64)
-            ),
+            covered(money(t.usd), t.unpriced(), total),
+            format!("{} of tokens priced", coverage(t.unpriced(), total)),
         ),
         (
             "Codex Credits",
-            credits(t.credits),
+            covered(credits(t.credits), t.unknown_credits, total),
             format!(
-                "{:.0}% of tokens credit-priced",
-                share((total - t.unknown_credits) as f64, total as f64)
+                "{} of tokens credit-priced",
+                coverage(t.unknown_credits, total)
             ),
         ),
         (
             "Cache Hit Share",
             format!("{:.1}%", share(cached as f64, input as f64)),
-            format!("{} cached input", number(cached)),
+            format!("{} cached / {} input", number(cached), number(input)),
         ),
         (
             "API-Excluded Tokens",
@@ -68,7 +96,7 @@ pub fn kpis(data: &Usage, s: &Selection, partial: bool) -> String {
         ),
     ];
     for (label, value, detail) in items {
-        write!(html,r#"<div class="kpi"><div class="kpi-label">{label}</div><strong class="kpi-value">{}</strong><div class="kpi-detail">{detail}</div></div>"#,escape(&value)).unwrap();
+        write!(html,r#"<div class="kpi"><div class="kpi-label">{label}</div><strong class="kpi-value">{}</strong><div class="kpi-detail">{}</div></div>"#,escape(&value),escape(&detail)).unwrap();
     }
     html.push_str("</section>");
     if t.unpriced() > 0 {

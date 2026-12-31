@@ -4,6 +4,60 @@ use serde_json::json;
 use std::{fs, io::Write, sync::atomic::Ordering, thread, time::Duration};
 
 #[test]
+fn idle_health_matches_status_and_prevents_a_second_owner_until_shutdown() {
+    let f = Fixture::new();
+    let server = f.launch(&["--parent-pid", &std::process::id().to_string()]);
+    let mut client = server.connect();
+    until(|| {
+        let (code, status) = client.get("/v1/status");
+        code == 200
+            && status["capture_running"] == false
+            && status["storage_maintenance"]["pending"] == false
+            && status["storage_maintenance"]["last_result"]["outcome"] == "absent"
+    });
+    let (code, status) = client.get("/v1/status");
+    assert_eq!(code, 200);
+    assert_eq!(status["ledger_revision"], 22);
+    assert_eq!(status["agent_pid"], std::process::id());
+    assert_eq!(status["codex_home"], f.home.to_str().unwrap());
+    assert_eq!(status["api_version"], 1);
+    assert_eq!(status["dirty_paths"], 0);
+    assert_eq!(status["capabilities"], json!(["custom-report-range"]));
+    assert!(status["next_capture_seconds"].is_null());
+    let maintenance = &status["storage_maintenance"];
+    assert_eq!(maintenance["running"], false);
+    assert_eq!(
+        maintenance["runtime"],
+        json!({"version":"3.54.1","source_id":usage_ledger::SQLITE_SOURCE_ID})
+    );
+    let result = &maintenance["last_result"];
+    assert_eq!(result["mode"], "PASSIVE");
+    assert!(result["seconds"].as_f64().unwrap() >= 0.0);
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(result["completed_at"].as_str().unwrap())
+            .unwrap()
+            .offset()
+            .local_minus_utc(),
+        0
+    );
+    let (code, health) = client.get("/v1/health");
+    assert_eq!(code, 200);
+    assert_eq!(health["status"], status);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(f.home.join(".codex-usage/agent.lock"))
+        .unwrap();
+    let denied = fs2::FileExt::try_lock_exclusive(&lock).unwrap_err();
+    assert_eq!(
+        denied.raw_os_error(),
+        fs2::lock_contended_error().raw_os_error()
+    );
+    server.stop();
+    fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+}
+
+#[test]
 fn transient_descriptor_health_dirty_and_coalescing() {
     let f = Fixture::new();
     *f.backend.blocked.lock().unwrap() = true;

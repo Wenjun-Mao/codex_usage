@@ -1,4 +1,4 @@
-import { parse } from "../../../extensions/vscode/node_modules/parse5/dist/index.js";
+import { parse } from "parse5";
 import { sha } from "./profiles.mjs";
 
 export function canon(value) {
@@ -184,9 +184,13 @@ export class Audit {
     if (pair[0].age != null || pair[1].age != null)
       this.check(name + " probe age", pair.every(d => Number.isFinite(d.age))
         && Math.abs(pair[0].age - pair[1].age) < 3);
-    // Eager source responses omit the optional presentation scope. For deferred
-    // and requested history it must be the same instance and local day.
-    if (a.report_scope) this.compare(name + " scope", { scope: a.report_scope }, { scope: b.report_scope });
+    for (const { report_scope: s } of pair) {
+      this.check(name + " scope identity", s && typeof s.ledger_instance === "string" &&
+        s.ledger_instance.length > 0 && s.timezone === "America/Toronto" &&
+        typeof s.auto_transitions === "boolean" && Number.isSafeInteger(s.day_start) &&
+        Number.isSafeInteger(s.day_end) && [23, 24, 25].includes((s.day_end - s.day_start) / 3600));
+    }
+    this.compare(name + " scope", { scope: a.report_scope }, { scope: b.report_scope });
     this.compare(name, pair[0].parts, pair[1].parts);
     return pair;
   }

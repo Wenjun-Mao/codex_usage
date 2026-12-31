@@ -45,19 +45,10 @@ jobs:
         env:
           REQUEST_ID: ${{ inputs.request_id }}
         run: uv run python scripts/release_process.py validate-request "$REQUEST_ID"
-      - name: Fail early on independent metadata, history and workflow contracts
-        env:
-          PYTHONPATH: scripts
-        run: >-
-          uv run pytest -q -p verification.pytest_inventory tests/test_release_history.py tests/test_github_actions_workflow.py
-          --qualification-scope metadata --qualification-inventory output/qualification/metadata/inventory.json
-          --junitxml=output/qualification/metadata/tests.xml
-      - name: Check runtime configuration and same-inode recovery before fan-out
-        env:
-          CODEX_CLI_PATH: ${{ runner.temp }}/codex-usage-no-live-probe
-        run: >-
-          uv run --locked python -m pytest -q tests/test_sqlite_runtime_posix.py
-          tests/test_continuation_prefix.py::test_returning_checkpoint_inode_requires_an_exact_repair
+      - name: Install locked qualification tools
+        run: npm ci --prefix native/qualification --ignore-scripts
+      - name: Validate release metadata, history and authorization before fan-out
+        run: uv run --locked python scripts/qualify_checks.py metadata --output output/qualification/metadata
       - name: Prepare metadata proof
         run: >-
           uv run python scripts/qualification.py payload --gate metadata
@@ -101,19 +92,16 @@ jobs:
             scripts/check_sqlite_runtime.py > output/qualification/core/sqlite-runtime.json
           printf 'UV_PROJECT_ENVIRONMENT=%s\n' "$environment" >> "$GITHUB_ENV"
           printf 'LD_LIBRARY_PATH=%s\n' "$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
-      - name: Complete Python suite
+      - name: Check release contracts and native Linux accounting
         env:
-          PYTHONPATH: scripts
+          RUSTUP_TOOLCHAIN: '1.98.0'
           CODEX_CLI_PATH: ${{ runner.temp }}/codex-usage-no-live-probe
-        run: >-
-          uv run pytest -q -p verification.pytest_inventory --qualification-scope core
-          --qualification-inventory output/qualification/core/inventory.json --junitxml=output/qualification/core/tests.xml
-      - name: Ruff
-        run: uv run ruff check .
-      - name: Frozen monetary parity and bounded work
         run: |
-          uv run python scripts/check_speed_parity.py
-          uv run python scripts/check_speed_work.py
+          npm ci --prefix native/qualification --ignore-scripts
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          uv run --locked python scripts/qualify_checks.py core --output output/qualification/core
+      - name: Ruff
+        run: uv run --locked ruff check .
       - name: Prepare core proof
         run: >-
           uv run python scripts/qualification.py payload --gate core
@@ -139,7 +127,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The migration oracle reads the exact released Python tree from Git.
+          # The read-only compatibility check reads the exact released Python tree from Git.
           fetch-depth: 0
       - uses: ./.github/actions/qualification-tools
       - name: Install locked companion dependencies
@@ -178,17 +166,17 @@ jobs:
         run: |
           uv run python scripts/verify-vsix-archive.py "output/releases/codex-usage-companion-$TARGET.vsix" "$TARGET"
           node scripts/accept_disposable_handoff.js
-      - name: Compare the Mac collector reports, commands and CSV with the reference
-        if: matrix.target == 'darwin-arm64'
+      - name: Compare packaged collector reports, commands and CSV against ledger facts
+        shell: bash
         run: |
-          node --test native/qualification/report/compare.test.mjs
+          npm ci --prefix native/qualification --ignore-scripts
+          node --test native/qualification/report/*.test.mjs
           node native/qualification/report/audit.mjs --packaged
       - name: Windows desktop launch, capture and restart on the shipped VSIX
         if: matrix.target == 'win32-x64'
         shell: bash
         timeout-minutes: 12
         run: |
-          python -B -m unittest discover -s native/qualification/windows/desktop -p test_desktop.py
           node --test native/qualification/windows/desktop/controls.test.cjs
           python -IBS native/qualification/windows/desktop/run.py --hosted \
             --vsix output/releases/codex-usage-companion-win32-x64.vsix \
@@ -214,6 +202,9 @@ jobs:
       matrix:
         suite: [screenshots-allowance, speed, breakdown, overlay, hover]
     runs-on: macos-26
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/qualification-tools
@@ -222,7 +213,10 @@ jobs:
         working-directory: extensions/vscode
         run: npm ci
       - name: Install all styling engines
-        run: uv run playwright install chromium firefox webkit
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          npm ci --prefix native/qualification --ignore-scripts
+          node native/qualification/node_modules/playwright-core/cli.js install chromium firefox webkit
       - name: Run independent synthetic suite
         shell: bash
         env:
@@ -232,7 +226,7 @@ jobs:
         run: |
           fault=""
           if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then fault="$REQUESTED_FAILURE"; fi
-          uv run python scripts/run_visual_suite.py "$SUITE" --output "output/qualification/$SUITE" --fail-case "$fault"
+          uv run --locked python scripts/run_visual_suite.py "$SUITE" --output "output/qualification/$SUITE" --fail-case "$fault"
       - name: Preserve bounded diagnostics even on assertion failure
         if: always()
         uses: actions/upload-artifact@v6
@@ -279,6 +273,9 @@ jobs:
     name: Native macOS
     needs: hosted
     runs-on: macos-26
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/qualification-tools
@@ -290,6 +287,8 @@ jobs:
           --attempt "$GITHUB_RUN_ATTEMPT" --output output/native-input
       - name: Download hash-pinned isolated VS Code
         run: uv run python scripts/download_native_host.py --output "$RUNNER_TEMP/qualified-code"
+      - name: Build synthetic desktop fixtures with the qualified Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       - name: Accept packaged collector/assets with isolated credentials
         run: >-
           uv run python scripts/check_usage_breakdown_webview.py

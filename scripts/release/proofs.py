@@ -140,7 +140,7 @@ class Proofs:
         if gate in runtime_targets(self.version):
             validate_evidence(gate, manifest.get("runtime_preparation"), origin, manifest["files"])
         if gate.startswith("visual-"):
-            children = [child for child, *_ in SCRIPTS[gate.removeprefix("visual-")]]
+            children = SCRIPTS[gate.removeprefix("visual-")]
             require(set(manifest.get("visual", {})) == set(children), "Missing required visual suite")
             for child in children:
                 validate_inventory(manifest["visual"][child], child)

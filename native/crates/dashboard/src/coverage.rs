@@ -91,6 +91,23 @@ fn summarize(labels: &Labels, dated: bool) -> String {
     result
 }
 
+#[test]
+fn warning_limit_keeps_newest_then_breaks_ties_by_name() {
+    let older = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let mut labels: Labels = ["aa", "AA", "B", "c", "D", "e"]
+        .map(|k| (k.to_string(), older))
+        .into();
+    assert_eq!(summarize(&labels, false), "AA, aa, B, c, D, e");
+    labels.insert("Zulu".into(), older.succ_opt().unwrap());
+    assert_eq!(
+        summarize(&labels, false),
+        "Zulu, AA, aa, B, c, D and 1 more"
+    );
+    let dated = summarize(&labels, true);
+    assert!(dated.starts_with("Zulu (2026-12-02), AA (2026-12-01)"));
+    assert!(dated.ends_with("D (2026-12-01) and 1 more"));
+}
+
 // Never guess a project from a stale path, nor infer the missing event's date.
 pub fn projects(db: &Connection, s: &Selection, status: &Value) -> Result<String> {
     let mut notes = Vec::new();

@@ -12,7 +12,6 @@ leg (windows-2025, Python 3.13 x64), before packaging its evidence. From the
 checkout root, in Bash:
 
 ```bash
-python -B -m unittest discover -s native/qualification/windows/desktop -p test_desktop.py
 node --test native/qualification/windows/desktop/controls.test.cjs
 python -IBS native/qualification/windows/desktop/run.py --hosted \
   --vsix output/releases/codex-usage-companion-win32-x64.vsix \
@@ -21,8 +20,8 @@ python -IBS native/qualification/windows/desktop/run.py --hosted \
 
 Allow 10 minutes, a fresh output path and 2 GB free on the runner's local NTFS
 temp volume. No pip, npm, Playwright browser install, cached host or system
-editor is needed. The two test commands are also safe offline, without a
-Windows desktop. The last command requires the GitHub-hosted Windows x64
+editor is needed for this step. The controls test is safe offline, without a
+Windows desktop. For the full offline tool suite, see [the testing standard](../../../../docs/testing.md). The last command requires the GitHub-hosted Windows x64
 environment. It never switches sessions, creates a desktop, enables a service,
 or requests OS-level input. The runner may have a non-input desktop: this is
 evidence of the actual Electron workbench and rendered controls on that
@@ -43,7 +42,8 @@ Use a new short, private staging directory on local NTFS outside user profiles,
 with the same portable ZIP, an approved VSIX, and these files preserving their
 paths from the checkout:
 
-- This directory (the five support modules, run.py and the two runtime CJS files).
+- This directory: `run.py`, `session.py`, `windows.py`, `adoption.py`,
+  `artifacts.py`, `evidence.py`, `observer.cjs`, and `controls.cjs`.
 - native/editor/webview.cjs and native/qualification/windows/{processes,workload}.py.
 - native/qualification/handoff/{audit,profiles,rollouts}.py.
 - For release mode only, extensions/vscode/package.json from the qualified source.

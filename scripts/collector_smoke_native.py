@@ -9,11 +9,8 @@ import sqlite3
 import subprocess
 import time
 
-from codex_usage.ledger_queries import query_ledger_records
-from codex_usage.ledger_schema import open_ledger
-from codex_usage.ledger_writer_contract import LEDGER_SCHEMA_VERSION
-from collector_smoke_environment import smoke_environment
-from packaged_agent_parallel_smoke import _client
+from collector_smoke_environment import _client, smoke_environment
+from verification.retained import read_ledger, retained as retained_rows
 from release.policy import require
 
 
@@ -144,13 +141,13 @@ def verify_migration(path, baseline, capture, unchanged):
                 and db.execute("pragma integrity_check").fetchone() == ("ok",),
                 "Schema-5 backup is not a restorable copy of the fixture")
         db.row_factory = sqlite3.Row
-        before = query_ledger_records(db)
+        before = retained_rows(db)
         original = {tuple(r) for r in db.execute("select * from ledger_usage_events")}
     for reply in (capture, unchanged):
         require(reply["status"]["coverage"]["complete"] is True
                 and reply["stats"]["file_errors"] == reply["stats"]["pending_files"] == 0,
                 "Incomplete native coverage after schema-5 migration")
-    with open_ledger(path, read_only=True) as db:
+    with read_ledger(path) as db:
         version = int(db.execute(schema).fetchone()[0])
         facts = db.execute("select count(*) from ledger_speed_facts where reason=''").fetchone()[0]
         retained = {tuple(r) for r in db.execute("select * from ledger_usage_events")}
@@ -161,8 +158,8 @@ def verify_migration(path, baseline, capture, unchanged):
                 and not db.execute("select 1 from ledger_generations where status='staging'").fetchone()
                 and not db.execute("pragma foreign_key_check").fetchone(),
                 "Native migration lost original events or retained unexpected generations")
-        require(version == LEDGER_SCHEMA_VERSION and facts == 20
-                and len(before) == baseline[0] and query_ledger_records(db) == before,
+        require(version == 7 and facts == 20
+                and len(before) == baseline[0] and retained_rows(db) == before,
                 "Native migration changed accounting or failed speed recovery")
     return {"schema_before": receipt["schema_version"], "schema_after": version,
             "backup_verified": True, "coverage_complete": True, "usage_equal": True,

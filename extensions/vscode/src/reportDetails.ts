@@ -27,7 +27,7 @@ export function reportDetails(html: string): string {
   if (html.includes('<div class="heatmap-grid"')) {
     const steps = [1, 2, 3, 4, 5].map(i => `<i class="heat-${i}" aria-hidden="true"></i>`).join("");
     html = html.replace("<h2>Hourly Heatmap</h2>", heading =>
-      `<div class="cu-heat-heading">${heading}<span class="cu-heat-key">Lower cost ${steps} Higher cost</span></div>`);
+      `<div class="cu-heat-heading">${heading}<span class="cu-heat-key">Lower <span class="for-cost">cost</span><span class="for-tokens">tokens</span> ${steps} Higher <span class="for-cost">cost</span><span class="for-tokens">tokens</span></span></div>`);
   }
   const cost = '<div class="kpi-label">API-Equivalent Cost</div>';
   const note = html.match(pricingPattern);

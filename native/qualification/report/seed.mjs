@@ -1,10 +1,14 @@
-const models = [
+import { readFileSync } from "node:fs";
+
+export const comparison = JSON.parse(readFileSync(new URL("comparison.json", import.meta.url)));
+
+const standardModels = [
   "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.3-codex", "gpt-5.2",
   "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra", "unknown", "future<&>",
   "codex-auto-review", "gpt-5.5", "gpt-5.1-codex-mini",
 ];
-const names = ["Alpha & Co", "Beta <demo>", "Tiny", "Unknown", "Review", "Micro"];
-const keys = ["a", "b", "tiny", "future", "review", "micro"];
+const standardNames = ["Alpha & Co", "Beta <demo>", "Tiny", "Unknown", "Review", "Micro"];
+const standardKeys = ["a", "b", "tiny", "future", "review", "micro"];
 const stamp = ms => new Date(ms).toISOString().replace("Z", "000+00:00");
 
 export function seed(db, scenario) {
@@ -16,6 +20,10 @@ export function seed(db, scenario) {
       completed_at='2026-12-14T10:01:00+00:00',ledger_revision=73;
   `);
   if (scenario === "empty") return;
+  const ranking = scenario === "ranking";
+  const models = ranking ? [...new Set(comparison.events.map(e => e[1]))] : standardModels;
+  const keys = ranking ? [...new Set(comparison.events.map(e => e[0]))].reverse() : standardKeys;
+  const names = ranking ? keys : standardNames;
   for (const [i, name] of models.entries()) {
     db.prepare("INSERT INTO ledger_models VALUES(?,?)").run(i + 1, name);
   }
@@ -40,6 +48,14 @@ export function seed(db, scenario) {
     const role = sub ? "subagent" : "root";
     insert.run(++id, project, id, stamp(at), at * 1000, key + role, "turn" + id, model, project,
       sub ? key + "root" : "", role, input, cached, 0, output, Math.floor(output / 3), input + output);
+  }
+  if (ranking) {
+    const start = Date.parse(comparison.date + "T12:00Z");
+    for (const [key, model, input, cached, output, role] of comparison.events) {
+      event(start + id * 1000, keys.indexOf(key) + 1, models.indexOf(model) + 1,
+        input, output, cached, role === "subagent");
+    }
+    return;
   }
   for (const [start, hours] of [["2026-03-08T05:00Z", 23], ["2026-11-01T04:00Z", 25]]) {
     const ms = Date.parse(start);

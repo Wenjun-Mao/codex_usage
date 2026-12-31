@@ -16,7 +16,7 @@ fn presets_hide_daily_sections_but_a_single_custom_date_keeps_them() -> Result<(
     )?;
     let daily = [
         r#"data-report-section="daily-cost""#,
-        "Daily Cost Trend",
+        "Daily usage",
         "Daily Details",
     ];
     for kind in ["today", "yesterday"] {
@@ -28,6 +28,8 @@ fn presets_hide_daily_sections_but_a_single_custom_date_keeps_them() -> Result<(
         contains(
             html,
             &[
+                r#"data-report-section="hourly-usage""#,
+                "Hourly usage",
                 r#"data-report-section="hourly-heatmap""#,
                 "Hourly Heatmap",
                 r#"aria-label="Usage chart comparison""#,
@@ -75,8 +77,8 @@ fn check_daily_bars(rows: &[Event], now: &str, expected: &[&str]) -> Result<()> 
     contains(
         trend,
         &[
-            "<h2>Daily Cost Trend</h2>",
-            r#"aria-label="Daily API-equivalent cost trend""#,
+            "<h2>Daily usage</h2>",
+            r#"aria-label="Daily usage by task role""#,
         ],
     );
     for id in ["cost-trend-week", "cost-trend-month"] {

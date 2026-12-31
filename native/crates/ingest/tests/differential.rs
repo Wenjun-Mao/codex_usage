@@ -1,58 +1,9 @@
-//! Optional reference run: cargo test -p usage-ingest --test differential -- --ignored
-//! The shipped library and default test suite never invoke Python.
+//! Compare incremental checkpoints and small batches with a separate, cold
+//! projection of the same input. The test owns both ledgers.
 mod common;
 use common::*;
 use serde_json::{Value, json};
-#[path = "../../../qualification/reference_process.rs"]
-mod reference_process;
-use std::{fs, path::Path};
-
-fn oracle(f: &Fixture, path: &Path) -> Value {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap();
-    let out = reference_process::isolated(&f.home, &f.home, None)
-        .current_dir(&f.home)
-        .env("CODEX_HOME", &f.home)
-        .args([
-            "-I",
-            "-B",
-            "-c",
-            r#"
-import sys, json, dataclasses
-from pathlib import Path
-sys.path.insert(0,sys.argv[1])
-from codex_usage.ledger_schema import open_ledger
-from codex_usage.session_cache import refresh_cached_session_data
-from codex_usage.ledger_sync import synchronize_parser_workset
-from codex_usage.checkpoint_history_contract import supports_history_resume
-from codex_usage.session_cache_checkpoints import load_parser_checkpoint
-path = Path(sys.argv[2])
-with open_ledger(path) as db:
-    for row in db.execute("select file_key,path from files"):
-        key = row['file_key']
-        assert supports_history_resume(db, key), key
-        assert load_parser_checkpoint(db,key,Path(row['path'])) is not None
-out = refresh_cached_session_data([Path(sys.argv[3])/'sessions'],cache_database_path=path,
-    auto_transitions=False,max_workers=1,refresh_storage_metadata=False,
-    max_parse_bytes=16*1024**2,max_total_parse_bytes=64*1024**2,defer_full_fallback=True)
-synchronize_parser_workset(path)
-print(json.dumps(dataclasses.asdict(out.stats)))
-"#,
-        ])
-        .arg(root.join("src"))
-        .arg(path)
-        .arg(&f.home)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).unwrap()
-}
+use std::fs;
 
 fn snapshot(db: &rusqlite::Connection) -> Vec<Vec<Value>> {
     [
@@ -82,9 +33,13 @@ fn snapshot(db: &rusqlite::Connection) -> Vec<Vec<Value>> {
  }).collect()
 }
 
-fn equal(f: &Fixture, other: &Path) {
+fn equal_to_cold(f: &Fixture) {
     let a = f.open();
-    let b = usage_ledger::open_writer(other).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = usage_ledger::open_writer(&dir.path().join("comparison.sqlite")).unwrap();
+    let stats = usage_ingest::capture(&mut b, &f.home, false).unwrap();
+    assert_eq!(stats["file_errors"], 0);
+    assert_eq!(stats["baseline_pending"], false);
     for (i, (actual, expected)) in snapshot(&a).into_iter().zip(snapshot(&b)).enumerate() {
         assert_eq!(actual.len(), expected.len(), "projection {i}");
         for (x, y) in actual.iter().zip(expected) {
@@ -96,15 +51,6 @@ fn equal(f: &Fixture, other: &Path) {
             .unwrap()
             .query_map([], |r| {
                 let mut v: Value = serde_json::from_str(&r.get::<_, String>(0)?).unwrap();
-                // The timing and image stages have their own owners.
-                for field in ["speed_state", "image_capture"] {
-                    v.as_object_mut().unwrap().shift_remove(field);
-                }
-                // Python does not publish a Sound turn boundary. Only the
-                // closed state may be serialized by the native collector.
-                if let Some(flag) = v.as_object_mut().unwrap().shift_remove("audio_turn_closed") {
-                    assert_eq!(flag, true);
-                }
                 v.sort_all_objects();
                 Ok(v)
             })
@@ -112,17 +58,11 @@ fn equal(f: &Fixture, other: &Path) {
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
     };
-    for (x, y) in state(&a).iter().zip(state(&b)) {
-        for (k, v) in x.as_object().unwrap() {
-            assert_eq!(v, &y[k], "state {k}");
-        }
-        assert_eq!(*x, y);
-    }
+    assert_eq!(state(&a), state(&b));
 }
 
 #[test]
-#[ignore = "requires repository Python reference environment"]
-fn parity_and_bidirectional_handoff() {
+fn appended_counters_preserve_forks_projects_and_page_gaps() {
     for gap in [false, true] {
         let f = setup();
         let (base, page) = f.corpus();
@@ -148,37 +88,22 @@ fn parity_and_bidirectional_handoff() {
         let mut sub = meta("b");
         sub["payload"]["source"] = json!({"subagent":{"thread_spawn":{"parent_thread_id":"a"}}});
         append(&f.file("child.jsonl"), &[sub, token(51, 1)]);
-        let other = f.home.join("reference/ledger.sqlite");
-        fs::create_dir_all(other.parent().unwrap()).unwrap();
-        assert_eq!(oracle(&f, &other)["file_errors"], 0);
         assert_eq!(f.capture()["file_errors"], 0);
-        equal(&f, &other);
+        equal_to_cold(&f);
         append(&page, &[token(198, 6)]);
         append(&task, &[token(13, 6)]);
-        let stats = oracle(&f, &f.path);
+        let stats = f.capture();
         assert_eq!(stats["files_appended"], 2, "{stats}");
-        let stats = usage_ingest::capture(
-            &mut usage_ledger::open_writer(&other).unwrap(),
-            &f.home,
-            false,
-        )
-        .unwrap();
-        assert_eq!(stats["files_appended"], 2, "{stats}");
-        equal(&f, &other);
+        equal_to_cold(&f);
         append(&page, &[token(206, 7)]);
         assert_eq!(f.capture()["files_appended"], 1);
-        let stats = oracle(&f, &other);
-        assert_eq!(stats["files_appended"], 1, "{stats}");
-        equal(&f, &other);
+        equal_to_cold(&f);
     }
 }
 
 #[test]
-#[ignore = "requires repository Python reference environment"]
 fn repeated_counters_quota_and_inline_forks() {
     let f = setup();
-    let other = f.home.join("comparison/ledger.sqlite");
-    fs::create_dir_all(other.parent().unwrap()).unwrap();
     let mut fork = meta("fork");
     fork["payload"]["forked_from_id"] = json!("parent");
     let mut guardian = meta("guardian");
@@ -234,52 +159,45 @@ fn repeated_counters_quota_and_inline_forks() {
             rows.push(row);
         }
         append(&p, &rows);
-        assert_eq!(oracle(&f, &other)["file_errors"], 0);
         assert_eq!(f.capture()["file_errors"], 0);
-        equal(&f, &other);
+        equal_to_cold(&f);
     }
 }
 
 #[test]
-#[ignore = "requires repository Python reference environment"]
-fn cross_writer_rebind() {
+fn replaced_continuation_retains_exact_deltas() {
     let f = setup();
-    let other = f.home.join("comparison/ledger.sqlite");
-    fs::create_dir_all(other.parent().unwrap()).unwrap();
     let (base, page) = f.corpus();
     fs::remove_file(base).unwrap();
-    assert_eq!(oracle(&f, &other)["file_errors"], 0);
     assert_eq!(f.capture()["file_errors"], 0);
     replace(
         &page,
         &[turn("next", "new", 6), token(160, 7), token(185, 8)],
     );
-    let stats = oracle(&f, &f.path);
+    let stats = f.capture();
     assert_eq!(stats["files_appended"], 1, "{stats}");
-    let stats = usage_ingest::capture(
-        &mut usage_ledger::open_writer(&other).unwrap(),
-        &f.home,
-        false,
-    )
-    .unwrap();
-    assert_eq!(stats["files_appended"], 1, "{stats}");
-    equal(&f, &other);
+    // A cold reader cannot see the superseded inode. Preserve that evidence
+    // while charging only the trusted deltas from the replacement.
+    assert_eq!(f.totals(), [30, 10, 25]);
+    assert_eq!(
+        f.scalar::<i64>("select count(*) from ledger_generations where status='superseded'"),
+        1
+    );
     append(
         &page,
         &[turn("old", "stale", 3), token(130, 4), token(195, 9)],
     );
-    assert_eq!(oracle(&f, &other)["files_appended"], 1);
     assert_eq!(f.capture()["files_appended"], 1);
-    equal(&f, &other);
+    assert_eq!(f.totals(), [30, 10, 25, 10]);
+    assert_eq!(f.state()["rebound_ordinal"], 9);
+    assert_eq!(f.capture()["source_bytes_read"], 0);
+    assert_eq!(f.totals(), [30, 10, 25, 10]);
 }
 
 #[test]
-#[ignore = "requires repository Python reference environment"]
-fn many_small_batches_converge_to_python_full_projection() {
+fn many_small_batches_converge_to_full_projection() {
     let f = setup();
     let (_, page) = f.corpus();
-    let other = f.home.join("reference/ledger.sqlite");
-    fs::create_dir_all(other.parent().unwrap()).unwrap();
     let message =
         json!({"type":"response_item","payload":{"type":"message","text":"body".repeat(2300)}});
     append(
@@ -293,7 +211,6 @@ fn many_small_batches_converge_to_python_full_projection() {
     );
     let task = f.file("other.jsonl");
     append(&task, &[meta("other"), token(80, 1), message, token(92, 2)]);
-    assert_eq!(oracle(&f, &other)["file_errors"], 0);
     let mut batches = 0;
     loop {
         let v = usage_ingest::capture_with_limits(
@@ -316,5 +233,6 @@ fn many_small_batches_converge_to_python_full_projection() {
         }
     }
     assert!(batches >= 12);
-    equal(&f, &other);
+    assert_eq!(f.totals().iter().sum::<i64>(), 181 + 92);
+    equal_to_cold(&f);
 }

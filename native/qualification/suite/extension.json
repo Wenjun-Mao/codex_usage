@@ -1,0 +1,200 @@
+{
+  "test/agentAccountingCompatibility.test.js": [
+    "Python background descriptors accept a null parent without granting transient ownership",
+    "a handoff status read cannot follow a replacement or post a capture to it",
+    "a healthy different API is incompatible, not a reason to start another writer",
+    "a partial handoff capture response is bounded and never replayed",
+    "a stale transient descriptor cannot grant service retirement and can yield to the bundled launch",
+    "authenticated health with a mismatched agent_pid blocks launch",
+    "authenticated health with a mismatched codex_home blocks launch",
+    "compatible Python explicit unknown owner can serve status without granting handoff or shutdown",
+    "compatible Python older transient without a launch ID can serve status without granting handoff or shutdown",
+    "compatible Python transient from another window can serve status without granting handoff or shutdown",
+    "discovery refuses empty accounting capability without treating it as unavailable",
+    "discovery refuses missing accounting capability without treating it as unavailable",
+    "discovery refuses mixed types accounting capability without treating it as unavailable",
+    "discovery refuses null accounting capability without treating it as unavailable",
+    "discovery refuses object accounting capability without treating it as unavailable",
+    "discovery refuses pre-fence preview accounting capability without treating it as unavailable",
+    "discovery refuses string accounting capability without treating it as unavailable",
+    "discovery refuses wrong version accounting capability without treating it as unavailable",
+    "discovery rejects boolean background parent before health or ownership adoption",
+    "discovery rejects fractional transient parent before health or ownership adoption",
+    "discovery rejects nonempty background parent before health or ownership adoption",
+    "discovery rejects nonpositive transient parent before health or ownership adoption",
+    "discovery rejects null transient parent before health or ownership adoption",
+    "discovery rejects omitted transient parent before health or ownership adoption",
+    "discovery rejects string background parent before health or ownership adoption",
+    "failed descriptor refresh never adopts the incompatible collector for later writes",
+    "failed refresh with descriptor API preserves the last verified descriptor",
+    "failed refresh with malformed descriptor preserves the last verified descriptor",
+    "failed refresh with malformed health preserves the last verified descriptor",
+    "failed refresh with transport preserves the last verified descriptor",
+    "health readiness must be the boolean true",
+    "managed macOS system aliases match canonical homes but not arbitrary path suffixes",
+    "real discovery propagates capability incompatibility through supervisor without controls",
+    "real discovery propagates descriptor API incompatibility through supervisor without controls"
+  ],
+  "test/agentActivation.test.js": [
+    "a failed initial upgrade leaves the action visible without a background modal",
+    "activation stays responsive through adoption and service cancellation never grants removal",
+    "deactivation ignores a late startup reply"
+  ],
+  "test/agentClient.test.js": [
+    "Windows tilde homes use the profile for both separators, never the workspace",
+    "agent discovery authenticates health and subsequent requests",
+    "client rejects request smuggling paths and oversized request bodies",
+    "default keep-alive socket timeouts do not limit ledger reads or capture writes",
+    "descriptor home comparison follows Windows path casing",
+    "home spelling follows filesystem identity without following linked ancestors",
+    "read-only requests refresh one replaced descriptor while POST requests never replay",
+    "settings path and custom Codex home follow the shared contract",
+    "tilde settings and environment homes resolve under the same profile"
+  ],
+  "test/agentStartup.test.js": [
+    "a bounded startup timeout keeps the original launch for late authenticated ownership",
+    "a concurrent collector wins discovery during lock backoff without shutdown or service mutation",
+    "a confirmed handoff can wait for one long upgrade without a concurrent launch",
+    "a different selected home stops lock retries before the next launch",
+    "a late replacement cannot complete handoff after an apparently successful capture",
+    "a retiring writer can drain its lock before a fresh launch without replaying settings",
+    "a selection change during discovery invalidates the previous healthy collector",
+    "a timed-out service control cannot overlap another control before the original closes",
+    "activation, dashboard and polling share one launch throughout backup and verification",
+    "an early exit 1 with no lock proof stops promptly and requires explicit retry",
+    "an early exit 2 with no lock proof stops promptly and requires explicit retry",
+    "an owned shutdown awaits the child even after HTTP is unavailable",
+    "automatic startup cannot replay a stale home selection",
+    "deactivation during lock backoff never retries the old owner",
+    "deactivation during validation cannot spawn a late collector",
+    "native refusal after a concurrent home switch never falls back to unguarded startup",
+    "native verification refusals preserve the recovery action without diagnostic paths",
+    "ownership replacement during service preflight preserves the registration",
+    "persistent lock contention has a separate short bound and does not retire a service",
+    "stale setup and service confirmations cannot change the new selection",
+    "supervisor expands tilde before setup, selection checks and launch",
+    "unknown first-capture outcome reports the partial handoff without replay"
+  ],
+  "test/agentSupervisor.test.js": [
+    "a foreign collector blocks a home switch without receiving shutdown",
+    "a foreign transient collector leaves the legacy registration untouched",
+    "a replacement collector at the same home is never treated as the spawned transient",
+    "a stale descriptor starts one parent-bound collector and waits for its authenticated health check",
+    "changing CODEX_HOME validates before persisting the selected home",
+    "handoff refuses a mismatched selected home before service removal",
+    "handoff reports a failed capture instead of claiming success",
+    "inactive legacy registration retires while the already owned collector keeps running",
+    "legacy handoff waits for the old writer and verifies the same ledger before capture",
+    "legacy service refusal leaves the registration and writer untouched"
+  ],
+  "test/agentSupervisorCompatibility.test.js": [
+    "incompatibility during startup propagates immediately instead of retrying or claiming ownership",
+    "incompatible collector refuses acquire without writer or settings controls",
+    "incompatible collector refuses change home without writer or settings controls",
+    "incompatible collector refuses handoff without writer or settings controls",
+    "incompatible destination is checked before stopping an owned collector or persisting the new home",
+    "incompatible replacement never receives the previously managed collector's shutdown"
+  ],
+  "test/allowanceHistoryNavigation.test.js": [
+    "a collector cannot silently ignore requested deferred mode",
+    "advertised load stays deferred through warm refreshes and theme; only explicit selection loads",
+    "allowance history accepts exact private issued states and rejects crafted indices",
+    "chart-only expiry preserves valid history; independently expired history recovers once",
+    "private allowance expiry recovers once without losing filters; crafted requests never recover",
+    "private history survives an older status but clears on revision, evidence, identity and reload"
+  ],
+  "test/breakdownNavigation.test.js": [
+    "breakdown accepts only exact server-issued current-scope states",
+    "dated windows and estimated credits require an exact issued action"
+  ],
+  "test/breakdownRecovery.test.js": [
+    "authenticated transport recovers pruned R1 scope under cached R1 status; malformed commands never retry"
+  ],
+  "test/bundledAgent.test.js": [
+    "bundled collector selection is limited to released VSIX targets"
+  ],
+  "test/cliEntrypoints.test.js": [
+    "VSIX packaging requires npm's JavaScript entry point",
+    "VSIX packaging runs npm and vsce through Node",
+    "VSIX tooling resolves JavaScript entry points instead of command shims"
+  ],
+  "test/dashboardNavigation.test.js": [
+    "an older cached status cannot invalidate a newer rendered navigation scope",
+    "deadline expiry clears a current-cycle command without a new revision",
+    "explicit Reload clears retained commands even if receipt retention has elapsed",
+    "fresh-to-stale invalidates issued evidence scope even for Selected range",
+    "malformed, unissued and generic failures never trigger bare-report retry",
+    "midnight: one typed scope-expiry recovery clears chart state without changing filters",
+    "other client pruned R1 report: one typed scope-expiry recovery clears chart state without changing filters",
+    "selected expiry: one typed scope-expiry recovery clears chart state without changing filters",
+    "timezone: one typed scope-expiry recovery clears chart state without changing filters",
+    "transitions: one typed scope-expiry recovery clears chart state without changing filters"
+  ],
+  "test/dashboardPolish.test.js": [
+    "all known warnings follow speed in one visible footer, preserving every number and action",
+    "empty results and unknown notices stay in place; no empty warnings section",
+    "heatmap scale is shown only for a measured grid, without rewriting the cells",
+    "large issued charts stay byte-exact, including when notices move after them",
+    "only an active fixed project selection has a shortcut; CSV remains command-palette only",
+    "only overlay diagnostics leave the issued charts; values, scopes and speed stay in place",
+    "pricing and section help remain accessible without enabling scripts or changing issued links",
+    "retained data stays dated and cannot replay old commands, including stale quota links",
+    "storage diagnostics sit below all rows and stay escaped",
+    "the calendar uses yesterday in the collector timezone across a short day; invalid scopes fall back"
+  ],
+  "test/diagnosticsCommand.test.js": [
+    "Copy Diagnostics is opt-in, read-only and copies only the returned support text",
+    "invalid or oversized diagnostics do not overwrite the clipboard",
+    "unavailable collector or clipboard failure reports failure, not success"
+  ],
+  "test/lastVerifiedUsage.test.js": [
+    "a report from the preceding collector day is replaced once before exposure",
+    "a retained report uses only a current, same-scope capture failure for its warnings",
+    "failed transfer to another descriptor cannot repaint the old trusted frame",
+    "new collector supersedes an outstanding report without repeated same-collector refresh",
+    "refresh uses scoped, read-only fallback, then accepts a fresh issued action",
+    "retained content requires the same ledger, account reading, selection and collector day"
+  ],
+  "test/packageContent.test.js": [
+    "each platform VSIX contains exactly its matching bundled collector"
+  ],
+  "test/reportHtml.test.js": [
+    "loading and error documents honor the explicit report theme",
+    "storage report escapes task metadata and exposes only explicit analysis",
+    "usage report receives companion controls and restrictive CSP",
+    "view reload remains available for storage and command-based recovery"
+  ],
+  "test/setupPresentation.test.js": [
+    "collector setup exposes Manual only and preserves the current capture interval",
+    "collector setup exposes project transitions without retired transfer actions"
+  ],
+  "test/speedNavigation.test.js": [
+    "chart commands validate shape, types, dates, visible scope and permitted neighbors",
+    "chart query carries state without changing global filters",
+    "explicit All Projects stays unfiltered while selected-all remains fixed",
+    "latest week is an explicit validated jump, not arbitrary in-range navigation",
+    "timing-only revisions trigger refresh and optional legacy status remains readable"
+  ],
+  "test/taskTransferRetirement.test.js": [
+    "both dashboard views omit Task Transfer and retain capture and storage workflows",
+    "clean extension output contains no retired transfer implementation",
+    "retired transfer commands are absent from activation, contributions and command permissions"
+  ],
+  "test/themeConfiguration.test.js": [
+    "a failed capture releases an automatic refresh for independently saved evidence",
+    "an HTTP capture failure keeps private details out of the toast and refreshes at the same revision",
+    "capture owns its refresh across status ticks and coalesces equal evidence",
+    "capture owns its refresh across status ticks and delivers newer evidence once",
+    "changing a hidden collector invalidates old capture completion and reloads on reveal",
+    "custom range and project scope survive theme selection, revision refresh, and reopen",
+    "initial Night and real configuration changes use one collector theme with local Day/Auto presentation",
+    "issued history load shows progress and failures, then retries requested history and resets on reopen",
+    "rapid configuration replies cannot replace the latest display; transport errors retain selected theme",
+    "theme picker cancellation and selection use persisted configuration; disposed panels ignore changes"
+  ],
+  "test/usageRefreshPolicy.test.js": [
+    "an open usage report refreshes only after meaningful ledger status changes",
+    "capture failure, recovery and changed coverage refresh at one revision",
+    "quota freshness and elapsed deadlines refresh without ledger mutations"
+  ]
+}

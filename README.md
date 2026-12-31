@@ -163,9 +163,8 @@ Open **Usage** to review:
 - daily and hourly patterns, with all-history costs switchable between local-calendar Monday-through-Sunday weeks and calendar months while the detail table stays daily;
 - inclusive custom local-calendar dates, including single-day ranges, with
   daily charts through 90 days and readable Week/Month periods for longer spans;
-- Agent Activity daily totals with the highest-token agents collapsed by
-  default, plus a complete host-saved CSV for the selected range and project
-  filter;
+- Agent Activity daily totals and a complete host-saved CSV for the selected
+  range and project filter;
 - ledger-only Project Economics with weighted all-project benchmarks plus
   project and model turn cost, density, coverage, and small-sample context;
 - ledger-only Image Generation operations, outputs, model evidence, and
@@ -183,13 +182,21 @@ Warnings are grouped at the bottom of each view.
 
 Custom dates use the configured local timezone, include
 both endpoints, reject future dates, and do not accept arbitrary timestamps.
-Project Breakdown always shows role-level tokens and API-equivalent dollars.
-The shared **Compare by** control scales both Project Breakdown and Model Mix by
-either Tokens or API cost without rereading the ledger or task files.
-For the all-history range, **Week | Month** defaults to Week and switches the
-cost chart without another ledger query or report generation.
-Models are presented by generation and product tier with stable, distinct
-colors, while the bounded visual set still favors the highest-volume models.
+**Overview** defaults to API cost. Switch to Tokens to change the headline,
+stacked root/subagent trend, heatmap and rankings without reading the ledger
+again. Today and Yesterday distinguish repeated local hours by UTC offset.
+For long ranges, **Week | Month** changes the grouping locally. The detailed
+Usage & Allowance Breakdown has independent controls. The top 12 projects
+and seven named models are ranked before the cutoff. Other combines remaining
+models. Model colors stay stable. Expand Token Accounting for every row.
+
+**API cost composition** shows the regular input, cached reads, reported
+writes and output for the selected range and each project and model.
+The cache read discount replaces only cached reads with regular input at
+the applicable event rates and context tier. It is not a subscription
+saving, additional charge or allowance estimate. Unpriced activity remains
+in token totals. Partial amounts and shares use known prices only.
+
 Project Economics counts distinct non-empty project/task/turn identities and
 weights the all-project benchmark from measured, priceable turns rather than
 averaging project averages. Blank turn IDs remain in totals and coverage but
@@ -198,7 +205,7 @@ not cost denominators. Detailed Token Accounting is collapsed by default, and
 **Cache Write (reported)** always means the value stored in the selected ledger,
 not a value inferred from cache reads or reconstructed while rendering.
 Date, Agent Activity, export, and project changes query SQLite. The CSS-only
-Week/Month cost toggle stays local to the rendered report; speed Daily/Hourly
+Week/Month trend toggle stays local to the rendered report; speed Daily/Hourly
 and window navigation use validated host commands and cached ledger queries.
 **Capture Usage** updates the ledger and refreshes Usage. The Command Palette
 reload command remains available without capturing task files; the Usage toolbar
@@ -314,18 +321,20 @@ diagnostics stay local. The Marketplace extension updates through VS Code. See
 
 The TypeScript extension under `extensions/vscode` packages one
 [native Rust collector](native/README.md) per platform. The Python
-reference implementation remains for comparison, migration tests and
-release tooling. It is not bundled or invoked for dashboard reports.
+tools support offline qualification and packaging. Rust owns product
+behavior checks; Node runs the editor and release contracts. Python is not bundled or invoked for dashboard reports.
 Neither the executable nor its local protocol is a public API.
 
 Use Rust 1.98.0 with native build tools on the target platform. See the
-[qualification guide](native/qualification/release.md) for the production
+[testing standard](docs/testing.md) and [qualification guide](native/qualification/release.md) for the production
 profile, compatibility tests and editor checks. From the repository root:
 
 ```bash
-cargo test --locked --manifest-path native/Cargo.toml --workspace
 uv sync --locked --all-groups
-uv run pytest -q
+cargo test --locked --manifest-path native/Cargo.toml --workspace --features usage-fleet/managed-export,usage-web/private-dashboard
+npm ci --prefix native/qualification --ignore-scripts
+uv run --locked python scripts/qualify_checks.py metadata
+uv run --locked python scripts/qualify_checks.py core
 uv run ruff check .
 ```
 

@@ -1,0 +1,15 @@
+{
+  "native/qualification/suite/metadata/contracts.test.mjs": [
+    "both changelogs retain every historical release date and exactly one Unreleased",
+    "both targets build the tested native collector and require archive and host verification",
+    "extension, lockfiles, native crates and legacy package carry one version",
+    "manual main-only proof workflow has no publishing credentials or write jobs",
+    "pinned qualification runtime is separately produced and the pilot cannot fall through",
+    "promotion requires explicit publication, revalidation, history, preflight and separate intents",
+    "the browser matrix exercises all engines before the freeze"
+  ],
+  "native/qualification/suite/metadata/handoff.test.mjs": [
+    "all prior Rust handoff witnesses still belong to the product and both native targets",
+    "the transfer retirement and its retained extension obligations remain intact"
+  ]
+}

@@ -17,6 +17,8 @@ mod reuse;
 mod series;
 mod status;
 mod windows;
+#[cfg(feature = "work-counters")]
+pub mod work;
 
 use anyhow::{Result, ensure};
 use db::Db;
@@ -211,3 +213,7 @@ impl Engine {
         output
     }
 }
+
+#[cfg(test)]
+#[path = "../test-support/gaps.rs"]
+mod gaps;

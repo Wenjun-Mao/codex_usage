@@ -79,17 +79,14 @@ fn archive_appearance_reconciles_without_waiting_for_interval() {
 
 // Only invoked by this test binary, with a cleared environment and the root
 // supplied as cwd. No auxiliary installed executables or service processes.
-#[test]
-fn subprocess() {
-    let Ok(mode) = std::env::var("USAGE_AGENT_TEST_SUBPROCESS") else {
-        return;
-    };
+fn subprocess(mode: &str) {
     let root = std::env::current_dir().unwrap();
     assert!(root.join("config/settings.json").is_file());
     if mode == "parent" {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).unwrap();
     } else {
+        assert_eq!(mode, "background");
         let backend = Recorder::new(root);
         let argv = vec!["agent".into(), "--background".into()];
         let result = usage_agent::run(Local(backend.clone()), argv).unwrap();
@@ -101,7 +98,7 @@ fn subprocess() {
 fn child(f: &Fixture, mode: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     let root: PathBuf = f.home.parent().unwrap().into();
-    cmd.args(["--exact", "subprocess"])
+    cmd.args(["--exact", "transient_stops_on_real_parent_exit"])
         .env_clear()
         .current_dir(&root)
         .env("HOME", &root)
@@ -122,6 +119,10 @@ fn child(f: &Fixture, mode: &str) -> Command {
 
 #[test]
 fn transient_stops_on_real_parent_exit() {
+    if let Ok(mode) = std::env::var("USAGE_AGENT_TEST_SUBPROCESS") {
+        assert_eq!(std::env::args().nth(1).as_deref(), Some("--exact"));
+        return subprocess(&mode);
+    }
     let f = Fixture::new();
     let mut parent = child(&f, "parent").spawn().unwrap();
     let mut server = f.launch(&["--parent-pid", &parent.id().to_string()]);

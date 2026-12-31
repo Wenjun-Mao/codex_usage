@@ -108,10 +108,10 @@ impl Plot<'_> {
         let Bar {
             segments,
             total,
-            incomplete,
+            coverage,
             details,
         } = bar;
-        let (total, incomplete) = (*total, *incomplete);
+        let (total, incomplete) = (*total, coverage.incomplete());
         let details = if details.is_empty() {
             "No captured local usage; not measured zero workload".into()
         } else {
@@ -120,9 +120,9 @@ impl Plot<'_> {
         let mut descriptions = vec![];
         let mut rows = String::new();
         let mut drawn = false;
-        for &(key, v) in segments {
+        for &(key, v, rates) in segments {
             let Legend { name, color } = &self.legend[&key];
-            let text = display(v, unit);
+            let text = rates.label(display(v, unit));
             let description = format!("{name}: {text}");
             write!(rows,r#"<span class="ub-hover-row"><i style="background:{color}"></i><span>{}</span><strong>{}</strong></span>"#,escape(name),escape(&text)).unwrap();
             if v > 0. {
@@ -139,7 +139,11 @@ impl Plot<'_> {
             descriptions.push(description);
         }
         let total_name = if incomplete { "Known total" } else { "Total" };
-        let summary = format!("{total_name} {}", display(total, unit));
+        let summary = if coverage.unavailable() {
+            coverage.label(String::new())
+        } else {
+            format!("{total_name} {}", display(total, unit))
+        };
         let mut label = format!(
             "Inspect {context} | {summary} | {}",
             descriptions.join("; ")

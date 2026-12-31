@@ -162,6 +162,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn credit_limit_keeps_predecessor_and_does_not_clip_overlay() -> Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(
+            "create table quota_reads as
+             with recursive ids(n) as (values(1) union all select n+1 from ids where n < 102)
+             select n as read_id, strftime('%Y-%m-%dT%H:%M:%SZ', '2026-12-01', '+'||n||' minutes')
+                as timestamp, 'pro' as plan from ids order by n desc;
+             create table credit_observations as
+             select read_id, cast(1000-read_id as text) as balance, 0 as unlimited, 1 as has_credits,
+                '' as diagnostic from quota_reads where read_id <> 50;",
+        )?;
+        let (history, points) = read(&Db(&db))?;
+        let visible = history["observations"].as_array().unwrap();
+        assert_eq!(history["count"], 101);
+        assert_eq!(visible.len(), 100);
+        assert_eq!(visible[0]["balance"], "898");
+        assert_eq!(visible[99]["balance"], "998");
+        // The first hidden observation still contributes to the final visible delta.
+        assert_eq!(visible[99]["change"], "-1");
+        // History skips the missing balance at 50, the chart must not bridge it.
+        assert_eq!(visible[51]["balance"], "949");
+        assert_eq!(visible[51]["change"], "-2");
+        assert_eq!(points.len(), 102);
+        assert_eq!(points[50].1["read_id"], 51);
+        assert!(points[50].1["change"].is_null());
+        assert_eq!(points[50].1["reason"], "missing or invalid balance");
+        Ok(())
+    }
+
+    #[test]
     fn signed_zero_preserves_scale_and_decimal_subtraction() -> Result<()> {
         assert_eq!(change("-0", "0")?, "-0");
         assert_eq!(change("-0.00", "0.000")?, "-0.000");

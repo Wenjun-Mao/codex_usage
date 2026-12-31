@@ -43,7 +43,7 @@ from codex_usage.reporting import render_html_report
 
 PRICING_REVISION = pricing_revision()
 # Version the HTML that embeds allowance estimates along with their source.
-REPORT_RENDER_REVISION = 53
+REPORT_RENDER_REVISION = 54
 
 
 @dataclass(frozen=True, slots=True)

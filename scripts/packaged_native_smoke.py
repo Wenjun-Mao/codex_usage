@@ -10,7 +10,8 @@ import time
 from collector_smoke_environment import isolated_environment, verify_synthetic_probe
 from collector_smoke_native import native_environment, running, verify_lock
 from collector_smoke_owner import run_driver
-from packaged_agent_parallel_smoke import _client
+from collector_smoke_environment import _client
+from verification.fixture import build_fixture
 from packaged_native_workload_smoke import Workload
 from packaged_wal_smoke import run_acceptance as wal_acceptance
 from release.native_collector_proof import validate_collector_proof
@@ -63,7 +64,7 @@ def exercise(executable, *, stop_after_cold=False):
             workload.report(client, desc, revision, stale=action)
         workload.after_shutdown()
         probe = verify_synthetic_probe(root, expected_runs=5)
-        return {"contract": "collector-native-http-v1", **workload.proof, **probe,
+        return {"contract": "collector-native-http-v2", "accounting": "synthetic-rows+negative-controls", **workload.proof, **probe,
                 "checks": {
                     "direct_owner": True, "single_process_audit": True, "second_writer_refused": True,
                     "clean_shutdown": True, "sources_unchanged": True, "warm_report": True,
@@ -72,13 +73,13 @@ def exercise(executable, *, stop_after_cold=False):
                 }}
 
 
-def _owned(executable, *, cleanup=False):
+def _owned(executable, fixture, *, cleanup=False):
     # Put every nested TemporaryDirectory under the outer owner. A hard kill
     # never relies on a child finally block to remove its sandbox.
     with tempfile.TemporaryDirectory(prefix="native-driver-") as raw:
         root = Path(raw).resolve()
         environment = isolated_environment(root)
-        environment.update(TEMP=str(root), TMP=str(root), TMPDIR=str(root),
+        environment.update(NATIVE_CORPUS=str(fixture), TEMP=str(root), TMP=str(root), TMPDIR=str(root),
                            NO_PROXY="127.0.0.1", PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1")
         command = [sys.executable, str(Path(__file__).resolve()), str(executable)]
         if cleanup:
@@ -94,9 +95,10 @@ def run_acceptance(executable):
     require(__debug__, "Native acceptance requires enabled Python assertions")
     executable = Path(executable).resolve(strict=True)
     before = _digest(executable)
-    result = _owned(executable)
+    fixture = build_fixture({"darwin": "darwin-arm64", "win32": "win32-x64"}[sys.platform])
+    result = _owned(executable, fixture)
     proof = result["proof"]
-    proof["cleanup"] = _owned(executable, cleanup=True)
+    proof["cleanup"] = _owned(executable, fixture, cleanup=True)
     proof["collector_sha256"] = _digest(executable)
     package = {"collector_sha256": before,
                "target": {"darwin": "darwin-arm64", "win32": "win32-x64"}.get(sys.platform)}
@@ -111,6 +113,6 @@ if __name__ == "__main__":
             "Run via smoke-test-packaged-agent.py --native")
     binary = Path(sys.argv[1]).resolve(strict=True)
     proof = exercise(binary, stop_after_cold=sys.argv[2:] == ["--cleanup"])
-    wal = wal_acceptance(binary, native=True)
-    proof["migration"] = _client()._profile_smoke(binary, native=True)
+    wal = wal_acceptance(binary)
+    proof["migration"] = _client()._profile_smoke(binary)
     print(json.dumps({"proof": proof, "wal": wal}))

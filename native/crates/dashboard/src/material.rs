@@ -53,9 +53,13 @@ impl Material {
         let speed =
             SpeedSnapshot::read(db, &filter, &base, s.today).context("prepare output speed")?;
         let overview = speed.report()?;
-        let mut before = summary::kpis(&data, s, partial);
+        let mut before = String::from(comparison::SELECTOR);
+        before += &summary::kpis(&data, s, partial);
         before += &coverage::moves(db, s)?;
-        let mut after = economics::render(&data, compact, project_group)?;
+        let mut after = crate::trend::trend(&data, s, partial, compact);
+        after += &comparison::render(&data, &overview, &partial_notice, compact);
+        after += &temporal::heatmap(&data, partial, compact);
+        after += &economics::render(&data, compact, project_group)?;
         let image_filter = Filter {
             projects: s.image_projects(),
             ..filter
@@ -66,12 +70,8 @@ impl Material {
         let (audio, _) =
             usage_metrics::audio(db, &image_filter).context("prepare audio summary")?;
         after += &audio;
-        after.push_str(r#"<div class="dashboard-grid">"#);
-        after += &temporal::trend(&data, s, partial, compact);
-        after += &temporal::heatmap(&data, partial, compact);
-        after.push_str("</div>");
         after += &summary::activity(&data);
-        after += &comparison::render(&data, &overview, &partial_notice, compact);
+        after.push_str("<!-- observed-speed -->");
         Ok(Self {
             key,
             data,

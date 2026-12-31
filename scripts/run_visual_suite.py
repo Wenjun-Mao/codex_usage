@@ -1,22 +1,47 @@
-"""Run one independently retryable, synthetic visual qualification gate."""
+"""Build the Rust fixtures and run one independently retryable visual gate."""
 import argparse
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
-from verification.visual_cases import validate_inventory
+from release.latency_context import runtime_context, validate_context
+from verification.fixture import build_fixture
+from verification.hover_measurements import validate_measurements
 from verification.hover_process import run_hover
+from verification.visual_cases import validate_inventory
 
 SCRIPTS = {
-    "screenshots-allowance": (("screenshots", "generate_marketplace_screenshot.py", "--check"),
-        ("allowance", "check_allowance_ui.py"), ("economics", "check_project_economics_ui.py")),
-    "speed": (("speed", "check_speed_ui.py"),),
-    "breakdown": (("breakdown", "check_usage_breakdown_ui.py"),),
-    "overlay": (("overlay", "check_breakdown_overlay_ui.py"),),
-    "hover": (("hover", "check_breakdown_hover_ui.py"),),
+    "screenshots-allowance": ("screenshots", "allowance", "economics", "identity"),
+    "speed": ("speed",),
+    "breakdown": ("breakdown",),
+    "overlay": ("overlay",),
+    "hover": ("hover",),
 }
+
+
+def run(suite, directory, binary, environment):
+    proof = directory / "verification.json"
+    proof.unlink(missing_ok=True)
+    command = ["node", "native/qualification/visual/run.mjs", suite, str(binary), str(directory)]
+    if suite in ("hover", "speed"):
+        timing = runtime_context()
+        origin = {**timing["origin"], "job_key": "visual"} if timing["execution"] == "hosted" else None
+        policy = validate_context(timing, source=timing["source"], origin=origin)
+        command.append(policy)
+    if suite == "hover":
+        process_file = directory / "process.json"
+        process_file.unlink(missing_ok=True)
+        process = run_hover(command, environment=environment, cwd=Path.cwd())
+        evidence = json.loads(proof.read_bytes())
+        validate_inventory(evidence, suite)
+        evidence["timing_context"] = timing
+        evidence["observation_summary"] = validate_measurements(evidence, policy=policy)
+        proof.write_text(json.dumps(evidence, separators=(",", ":")) + "\n", encoding="utf-8")
+        process_file.write_text(json.dumps(process, separators=(",", ":")) + "\n", encoding="utf-8")
+    else:
+        subprocess.run(command, env=environment, check=True)
+        validate_inventory(json.loads(proof.read_bytes()), suite)
 
 
 def main():
@@ -26,18 +51,9 @@ def main():
     parser.add_argument("--fail-case", default="", help="Explicit case-key fault injection; nonpublishing probes only")
     args = parser.parse_args()
     environment = {**os.environ, "CODEX_VISUAL_FAIL_CASE": args.fail_case}
-    for suite, script, *flags in SCRIPTS[args.suite]:
-        directory = args.output / suite
-        command = [sys.executable, str(Path(__file__).with_name(script)), *flags, "--output", str(directory)]
-        process = None
-        if suite == "hover":
-            (directory / "process.json").unlink(missing_ok=True)
-            process = run_hover(command, environment=environment, cwd=Path.cwd())
-        else:
-            subprocess.run(command, env=environment, check=True)
-        validate_inventory(json.loads((directory / "verification.json").read_text()), suite)
-        if process is not None:
-            (directory / "process.json").write_text(json.dumps(process, separators=(",", ":")) + "\n")
+    binary = build_fixture()
+    for suite in SCRIPTS[args.suite]:
+        run(suite, args.output / suite, binary, environment)
 
 
 if __name__ == "__main__":

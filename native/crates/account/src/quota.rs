@@ -132,6 +132,8 @@ fn origin(name: &str) -> u8 {
 
 impl Raw {
     pub fn load(db: &Db, after: Option<i64>) -> Result<Self> {
+        #[cfg(feature = "work-counters")]
+        crate::work::record(|c| c.history_loads += 1);
         let mut points = Vec::new();
         let mut names = Names::default();
         let mut labels: FxHashMap<Box<str>, u8> = FxHashMap::default();

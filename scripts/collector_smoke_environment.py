@@ -1,4 +1,5 @@
 """Disposable synthetic RPC/environment for packaged collector acceptance only."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -54,3 +55,11 @@ def verify_synthetic_probe(root, *, expected_runs=None):
     if expected_runs is not None and methods != sequence * expected_runs:
         raise RuntimeError('Incomplete, unexpected or reordered synthetic collector probe')
     return {'synthetic_probe': True, 'method_names': sorted(set(methods))}
+
+
+def _client():
+    path = Path(__file__).with_name("smoke-test-packaged-agent.py")
+    spec = importlib.util.spec_from_file_location("agent_smoke_client", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

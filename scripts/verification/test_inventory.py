@@ -1,10 +1,12 @@
-"""Independent preserved cases, complete collection and explicit platform skip policy."""
-import argparse
+"""Cross-check collected Node identities, final runner events and individual JUnit outcomes."""
 import json
 from pathlib import Path
 from xml.etree import ElementTree
 
-BASELINE = Path(__file__).with_name("python-case-baseline.json")
+from release.policy import ROOT, canonical, require
+from release.native_tests import summarize
+
+SUITE = ROOT / "native/qualification/suite"
 
 
 def _xml_cases(raw):
@@ -19,76 +21,56 @@ def _xml_cases(raw):
     return list(root.iter("testcase"))
 
 
-def validate_python(files, scope):
-    if "tests.xml" not in files or "inventory.json" not in files:
-        raise ValueError("Missing passing-case/collection evidence")
-    inventory = json.loads(files["inventory.json"])
-    if (type(inventory.get("schema")) is not int or inventory["schema"] != 1 or inventory.get("scope") != scope
-        or type(inventory.get("exitstatus")) is not int or inventory["exitstatus"] != 0
-        or inventory.get("platform") not in ("Linux", "Darwin", "Windows")):
-        raise ValueError("Unsuccessful or foreign test collection")
-    tests = _xml_cases(files["tests.xml"])
-    actual = [(test.get("classname"), test.get("name")) for test in tests]
-    collected = [tuple(case) for case in inventory.get("collected", [])]
-    if (not actual or any(len(case) != 2 or any(not isinstance(value, str) or not value for value in case) for case in collected)
-        or len(actual) != len(set(actual)) or len(collected) != len(set(collected)) or set(actual) != set(collected)):
-        raise ValueError("Missing, duplicated or uncollected Python test cases")
-    required = {tuple(case) for case in json.loads(BASELINE.read_text())["required"]}
-    if scope == "metadata":
-        required = {case for case in required if case[0] in
-            ("tests.test_github_actions_workflow", "tests.test_release_history")}
-    if not required <= set(actual):
-        raise ValueError(f"Required preserved test cases missing: {sorted(required-set(actual))[:5]}")
-    skipped = []
-    for test, case in zip(tests, actual, strict=True):
-        if test.find("failure") is not None or test.find("error") is not None:
-            raise ValueError("Required test did not pass")
-        skip = test.find("skipped")
-        if skip is not None:
-            raise ValueError("Unapproved skipped test case")
-    return {"collected": [list(case) for case in sorted(collected)],
-        "passed": [list(case) for case in sorted(actual) if list(case) not in skipped],
-        "skipped": skipped, "platform": inventory["platform"]}
+def validate_node(files, scope):
+    require(scope in {"extension", "metadata", "core"}, "Foreign Node test scope")
+    raw = files.get(f"{scope}-tests.xml")
+    events = files.get(f"{scope}-inventory.json")
+    require(raw and events, "Missing named execution proof")
+    tests = _xml_cases(raw)
+    inventory = json.loads(events)
+    baseline = json.loads((SUITE / f"{scope}.json").read_bytes())
+    expected = [(file, name) for file, names in baseline.items() for name in names]
+    names = sorted(name for _, name in expected)
+    require(expected and len(names) == len(set(names)), "Ambiguous required names")
+    require(len(tests) == len(expected) and sorted(case.get("name", "") for case in tests) == names
+            and not any(case.find(tag) is not None for case in tests for tag in ("failure", "error", "skipped")),
+            "Missing, duplicated, skipped or failed JUnit cases")
+    grouped = {name: file for file, name in expected}
+    for case in tests:
+        path = case.get("file", "").replace("\\", "/")
+        source = grouped[case.get("name")]
+        require(path == source or path.endswith("/" + source), "Foreign JUnit test source")
+    counts = {"tests": len(tests), "passed": len(tests), "topLevel": len(tests), "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "suites": 0}
+    require(type(inventory.get("schema")) is int and inventory["schema"] == 1
+            and inventory.get("complete") is True
+            and canonical(inventory.get("summaries")) == canonical([{"success": True, "counts": counts}]),
+            "Incomplete or inconsistent test completion")
+    cases = inventory["cases"]
+    identities = [tuple(case["identity"]) for case in cases]
+    collected = [tuple(case) for case in inventory["collected"]]
+    require(sorted(identities) == sorted(collected) == sorted(expected)
+            and all(c.get("outcome") == "passed" and c.get("skipped") is False and c.get("todo") is False for c in cases),
+            "Missing, skipped, substituted or uncollected Node tests")
+    return {"passed": names, "identities": [list(case) for case in sorted(identities)]}
 
 
 def validate_extension(files):
-    if "extension-tests.xml" not in files or "extension-inventory.json" not in files:
-        raise ValueError("Missing extension test inventory/completion evidence")
-    tests = _xml_cases(files["extension-tests.xml"])
-    names = [test.get("name") for test in tests]
-    required = set(json.loads(Path(__file__).with_name("extension-case-baseline.json").read_text())["required"])
-    if len(names) != len(set(names)) or not required <= set(names) or any(
-        test.find(tag) is not None for test in tests for tag in ("failure", "error", "skipped")):
-        raise ValueError("Missing, duplicated, skipped or failed extension cases")
-    inventory = json.loads(files["extension-inventory.json"])
-    summaries = inventory.get("summaries", [])
-    if (type(inventory.get("schema")) is not int or inventory["schema"] != 1 or inventory.get("complete") is not True
-        or len(summaries) != 1 or summaries[0].get("success") is not True):
-        raise ValueError("Incomplete extension runner")
-    counts = summaries[0].get("counts", {})
-    expected = {"tests": len(tests), "passed": len(tests), "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "suites": 0}
-    if any(type(counts.get(key)) is not int or counts[key] != value for key, value in expected.items()):
-        raise ValueError("Extension completion counts differ")
-    cases = inventory.get("cases", [])
-    identities = [tuple(case["identity"]) for case in cases]
-    collected = [tuple(case) for case in inventory.get("collected", [])]
-    if (len(identities) != len(set(identities)) or len(collected) != len(set(collected))
-        or set(identities) != set(collected) or sorted(case[1] for case in identities) != sorted(names)
-        or any(case.get("outcome") != "passed" or case.get("skipped") is not False or case.get("todo") is not False for case in cases)):
-        raise ValueError("Extension case events differ from complete passing inventory")
-    return {"passed": sorted(names), "identities": [list(case) for case in sorted(identities)]}
+    result = validate_node(files, "extension")
+    old = Path(__file__).with_name("extension-case-baseline.json")
+    require(set(json.loads(old.read_bytes())["required"]) <= set(result["passed"]), "Lost prior extension cases")
+    return result
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="Validate local Python evidence; never create release proof.")
-    parser.add_argument("directory", type=Path, help="Directory containing tests.xml and inventory.json")
-    args = parser.parse_args(argv)
-    files = {name: (args.directory / name).read_bytes() for name in ("tests.xml", "inventory.json")}
-    result = validate_python(files, "core")
-    print(json.dumps({"status": "local-test-inventory-only", "passed": len(result["passed"]),
-                      "skipped": len(result["skipped"])}))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+def validate_core(files, gate):
+    require("tests.xml" not in files and "inventory.json" not in files, "Superseded test receipt")
+    result = validate_node(files, gate)
+    if gate == "core":
+        baseline = json.loads((SUITE / "linux-core.json").read_bytes())
+        proof = json.loads(files["linux-rust.json"])
+        names = baseline["required"]
+        require(names == sorted(set(names)) and names and baseline["schema"] == 1
+                and type(proof["schema"]) is int and proof["schema"] == 1
+                and proof["crates"] == baseline["crates"] and proof["platform"] == "linux"
+                and files["linux-rust.json"] == canonical(proof), "Invalid Linux core evidence")
+        result["rust"] = summarize(proof["run"], "core", "linux", set(names))
+    return result

@@ -65,11 +65,14 @@ class NativeSpeedTarget(NativeCDP):
         return {"granularity": args["granularity"], "scope": args["scope"],
                 "window_start": args["windowStart"], "window_label": node_text(label) if label else None}
 
-    async def click(self, label, decode_navigation):
+    async def click(self, label, decode_navigation, *, match_uri=None):
         document = await self.document()
         chart = next(n for n in nodes(document)
                      if self.chart_class in attributes(n).get("class", "").split())
-        link = next(n for n in nodes(chart) if n.get("nodeName") == "A" and node_text(n) == label)
+        # Chart bars can have identical empty labels. Match the issued link
+        # itself and hit-test that same node, without resolving it by text again.
+        link = next(n for n in nodes(chart) if n.get("nodeName") == "A"
+                    and (match_uri(attributes(n).get("href", "")) if match_uri else node_text(n) == label))
         args = decode_navigation(attributes(link)["href"])
         await self.send("DOM.scrollIntoViewIfNeeded", {"nodeId": link["nodeId"]})
         quad = (await self.send("DOM.getContentQuads", {"nodeId": link["nodeId"]}))["quads"][0]

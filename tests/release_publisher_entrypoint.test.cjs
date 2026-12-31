@@ -5,7 +5,7 @@ const path = require('node:path');
 const { runPublisher } = require('../scripts/publish_qualified_vsix.cjs');
 
 function fixture(withTiming = false) {
-  const directory = '/synthetic';
+  const directory = path.resolve('/synthetic');
   const packages = Object.fromEntries(targets.map(target => [target, Buffer.from(target)]));
   const qualified = { schema: 1, status: 'validated-for-publication', tag: 'v2.12.3',
     source: { version: '2.12.3', sha: 'a'.repeat(40), probe: false }, qualification_run: 77, qualification_attempt: 2,
@@ -16,12 +16,12 @@ function fixture(withTiming = false) {
     ref: 'refs/heads/codex/publication-receipts', genesis: 'e'.repeat(40), commit: 'b'.repeat(40),
     sequence: 1, invocation: 'f983a06b-d378-4aeb-a909-a6cfbd6e8ce8', binding_sha256: 'c'.repeat(64) };
   const documents = new Map();
-  const put = (name, value) => documents.set(`${directory}/${name}`, Buffer.from(JSON.stringify(value) + '\n'));
+  const put = (name, value) => documents.set(path.join(directory, name), Buffer.from(JSON.stringify(value) + '\n'));
   put('qualified.json', qualified);
   put('prior-intents.json', {});
   documents.set(path.join(root, 'scripts/release/journal-origins.json'), Buffer.from(JSON.stringify({ domains: {
     production: { ref: 'refs/heads/codex/publication-receipts', genesis: 'e'.repeat(40) } } })));
-  for (const target of targets) documents.set(`${directory}/codex-usage-companion-${target}.vsix`, packages[target]);
+  for (const target of targets) documents.set(path.join(directory, `codex-usage-companion-${target}.vsix`), packages[target]);
   const uploads = [], saved = [], logs = [];
   const options = { environment: { GITHUB_RUN_ID: '99', GITHUB_RUN_ATTEMPT: '1', GITHUB_SHA: qualified.source.sha,
     GITHUB_REF: qualified.promotion.ref }, checkFiles: () => {}, lookup: async () => null, log: line => logs.push(line),
@@ -29,7 +29,7 @@ function fixture(withTiming = false) {
       readFile: async (name, encoding) => { if (!documents.has(name)) throw Object.assign(Error(`Missing ${name}`), { code: 'ENOENT' });
         return encoding ? documents.get(name).toString() : documents.get(name); },
       writeFile: async (name, value) => { documents.set(name, Buffer.from(value));
-        if (name.endsWith('/publication.json')) saved.push(JSON.parse(value)); },
+        if (path.basename(name) === 'publication.json') saved.push(JSON.parse(value)); },
     } };
   const recordIntent = target => {
     put(`intent-${target}/intent.json`, { schema: 1, kind: 'publication-intent', source: qualified.source,
@@ -37,7 +37,7 @@ function fixture(withTiming = false) {
       publisher_sha: qualified.promotion.publisher_sha, target, package: qualified.manifest.packages[target],
       origin: { run: 99, attempt: 1, job: 'publish' },
       ...(withTiming ? { latency_binding: qualified.latency_binding } : {}) });
-    const intent_sha256 = digest(documents.get(`${directory}/intent-${target}/intent.json`));
+    const intent_sha256 = digest(documents.get(path.join(directory, `intent-${target}/intent.json`)));
     const journal = { schema: 1, domain: 'production', ref: 'refs/heads/codex/publication-receipts',
       genesis: 'e'.repeat(40), commit: 'f'.repeat(40), sequence: 1,
       invocation: 'f983a06b-d378-4aeb-a909-a6cfbd6e8ce8', intent_sha256 };
@@ -71,13 +71,13 @@ test('a matching intent digest cannot hide a missing or changed timing binding',
     const f = fixture(true), target = targets[0];
     await runPublisher(f.directory, 'prepare', f.options);
     f.recordIntent(target);
-    const body = JSON.parse(f.documents.get(`${f.directory}/intent-${target}/intent.json`));
+    const body = JSON.parse(f.documents.get(path.join(f.directory, `intent-${target}/intent.json`)));
     if (fault === 'missing') delete body.latency_binding;
     else body.latency_binding.commit = '0'.repeat(40);
     f.put(`intent-${target}/intent.json`, body);
-    const sha = digest(f.documents.get(`${f.directory}/intent-${target}/intent.json`));
+    const sha = digest(f.documents.get(path.join(f.directory, `intent-${target}/intent.json`)));
     for (const suffix of ['ack', 'authority']) {
-      const value = JSON.parse(f.documents.get(`${f.directory}/intent-${target}-${suffix}.json`));
+      const value = JSON.parse(f.documents.get(path.join(f.directory, `intent-${target}-${suffix}.json`)));
       value.intent_sha256 = value.journal.intent_sha256 = sha;
       f.put(`intent-${target}-${suffix}.json`, value);
     }
@@ -109,7 +109,7 @@ test('actual preflight rejects second-target conflicts before any publication', 
   f.options.lookup = async (version, target) => target === targets[1] ? { sha256: '0'.repeat(64) } : null;
   await assert.rejects(runPublisher(f.directory, 'prepare', f.options));
   assert.deepEqual(f.uploads, []);
-  assert(!f.documents.has(`${f.directory}/publication-plan.json`));
+  assert(!f.documents.has(path.join(f.directory, `publication-plan.json`)));
 });
 
 test('actual entrypoint preserves uncertainty after accepted upload reports failure', async () => {
@@ -143,7 +143,7 @@ test('dispatch, intent, acknowledgment and saved outcome drift never upload', as
     if (fault === 'outcome') f.put('publication.json', { schema: 1 });
     if (fault === 'authority') f.put(`intent-${targets[0]}-authority.json`, { schema: 1 });
     if (fault === 'pilot-journal') {
-      const key = `${f.directory}/intent-${targets[0]}-ack.json`;
+      const key = path.join(f.directory, `intent-${targets[0]}-ack.json`);
       const ack = JSON.parse(f.documents.get(key));
       ack.journal.domain = 'pilot';
       f.put(`intent-${targets[0]}-ack.json`, ack);

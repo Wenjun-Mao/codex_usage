@@ -77,7 +77,9 @@ def main():
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         environment = dict(
-            os.environ,
+            {key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG", "LC_ALL", "SYSTEMROOT")
+             if key in os.environ},
+            CODEX_CLI_PATH=str(root / "no-real-probe"),
             HOME=str(root / "home"),
             CODEX_HOME=str(home),
             CODEX_USAGE_DATA_DIR=str(root / "settings"),
@@ -147,10 +149,9 @@ def disposable_command(code, root, extension, port):
 def source_fingerprints(repo):
     paths = ("scripts/check_speed_webview.py", "scripts/speed_native_target.py", "scripts/native_cdp.py",
              "scripts/vscode_speed_acceptance.js", "extensions/vscode/src/speedNavigation.ts",
-             "extensions/vscode/src/reportHtml.ts", "src/codex_usage/speed_parser.py",
-             "src/codex_usage/speed_projection.py", "src/codex_usage/session_chunk_reader.py",
-             "src/codex_usage/speed_queries.py", "src/codex_usage/report_speed.py",
-             "src/codex_usage/report_speed_chart.py", "src/codex_usage/agent_reports.py")
+             "extensions/vscode/src/reportHtml.ts", "native/examples/qualification/corpus.rs",
+             "native/crates/signals/src/lib.rs", "scripts/observed_speed_fixture.py",
+             "scripts/verification/fixture.py")
     return {path: hashlib.sha256((repo / path).read_bytes()).hexdigest() for path in paths}
 
 
@@ -239,7 +240,7 @@ async def accept_native_link_async(root, port, deadline, output):
             diagnostics["initial_state"] = state
             clicks = []
             # Each command replaces webview.html and therefore its content frame.
-            for label in ("Hourly", "Previous", "Previous", "Latest week", "Previous", "Next", "Daily", "Hourly"):
+            for label in ("Hourly", "Previous", "Previous", "Latest week", "Previous", "Next", "Daily", "Hourly", "Previous"):
                 args = await target.click(label, navigation_args)
                 state = await wait_native_state(target, args, navigation_args, matches_navigation)
                 clicks.append({"label": label, "requested": args, "rendered": state})

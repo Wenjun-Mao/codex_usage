@@ -4,7 +4,7 @@ import os
 import subprocess
 
 from verification.visual_cases import validate_inventory
-from verification.test_inventory import validate_extension, validate_python
+from verification.test_inventory import validate_core, validate_extension
 from verification.hover_measurements import validate_measurements
 from verification.hover_process import validate_process
 from run_visual_suite import SCRIPTS
@@ -47,7 +47,7 @@ def validate_payload(metadata, files, gate, *, origin=None, journal=None):
         suite = gate.removeprefix("visual-")
         require(suite in SCRIPTS, "Unknown visual gate")
         visual = {}
-        for child, *_ in SCRIPTS[suite]:
+        for child in SCRIPTS[suite]:
             path = f"{child}/verification.json"
             require(path in files, "Missing visual case evidence")
             evidence = json.loads(files[path])
@@ -70,7 +70,7 @@ def validate_payload(metadata, files, gate, *, origin=None, journal=None):
                 require(type(performance.get(key)) is int and performance[key] == 0, "Warm historical work was not bounded")
         metadata["visual"] = visual
     elif gate in ("core", "metadata"):
-        metadata["tests"] = validate_python(files, gate)
+        metadata["tests"] = validate_core(files, gate)
     elif gate.startswith("package-"):
         metadata["extension_tests"] = validate_extension(files)
         if native_packages(metadata["source"]["version"]):
@@ -83,10 +83,9 @@ def validate_payload(metadata, files, gate, *, origin=None, journal=None):
             metadata["wal"] = validate_wal(files, metadata["native_runtime"])
             metadata["rust_tests"] = validate_native_tests(files, metadata["package"]["target"])
             metadata["collector_native"] = validate_collector_proof(files, metadata["package"])
+            metadata["native_reports"] = validate_native_reports(files, metadata["package"])
             if gate == "package-win32-x64":
                 metadata["windows_desktop"] = validate_windows(files, metadata["source"], metadata["package"])
-            else:
-                metadata["native_reports"] = validate_native_reports(files, metadata["package"])
         else:
             from .collector_proof import validate_collector_proof
             metadata["collector_parallel"] = validate_collector_proof(files, metadata["package"])

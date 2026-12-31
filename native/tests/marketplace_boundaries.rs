@@ -325,12 +325,8 @@ fn refuses_linked_settings_and_state_before_control_or_reset() -> Result<()> {
 
 // The test process is also the mock RPC peer. Send protocol frames on
 // stderr only; the wrapper discards the test harness's stdout banner.
-#[test]
 fn synthetic_rpc_server() -> Result<()> {
     use std::io::{self, BufRead};
-    if std::env::var("MARKETPLACE_TEST_SERVER").as_deref() != Ok("synthetic") {
-        return Ok(());
-    }
     let expected = std::env::var_os("EXPECTED_CODEX_HOME").unwrap();
     assert_eq!(std::env::var_os("CODEX_HOME"), Some(expected));
     let mut lines = io::stdin().lock().lines();
@@ -377,6 +373,10 @@ fn synthetic_rpc_server() -> Result<()> {
 
 #[test]
 fn managed_probe_uses_selected_home_and_an_authoritative_override() -> Result<()> {
+    if std::env::var("MARKETPLACE_TEST_SERVER").as_deref() == Ok("synthetic") {
+        assert_eq!(std::env::args().nth(1).as_deref(), Some("--exact"));
+        return synthetic_rpc_server();
+    }
     let f = Fixture::new()?;
     let bin = f.root.join("bin");
     fs::create_dir(&bin)?;
@@ -389,7 +389,7 @@ fn managed_probe_uses_selected_home_and_an_authoritative_override() -> Result<()
             concat!(
                 "#!/bin/sh\n",
                 "test \"$1 $2\" = 'app-server --stdio' || exit 1\n",
-                "exec \"$PROBE_FIXTURE\" --exact synthetic_rpc_server --nocapture 2>&1 1>/dev/null\n"
+                "exec \"$PROBE_FIXTURE\" --exact managed_probe_uses_selected_home_and_an_authoritative_override --nocapture 2>&1 1>/dev/null\n"
             ),
         )?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
@@ -399,7 +399,7 @@ fn managed_probe_uses_selected_home_and_an_authoritative_override() -> Result<()
         &executable,
         concat!(
             "@echo off\r\nif not \"%~1 %~2\"==\"app-server --stdio\" exit /b 1\r\n",
-            "\"%PROBE_FIXTURE%\" --exact synthetic_rpc_server --nocapture 2>&1 1>nul\r\n"
+            "\"%PROBE_FIXTURE%\" --exact managed_probe_uses_selected_home_and_an_authoritative_override --nocapture 2>&1 1>nul\r\n"
         ),
     )?;
     ok(f.command().arg("--set-codex-home").arg(&f.home).output()?)?;
