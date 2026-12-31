@@ -8,6 +8,9 @@
     "agreement between two identical but wrong reports is insufficient",
     "identical CSV totals do not excuse rewritten role, project or duplicate rows"
   ],
+  "native/qualification/report/profiles.test.mjs": [
+    "report sandbox uses the OS spelling even with a Windows temp alias"
+  ],
   "native/qualification/suite/core/assurance.test.mjs": [
     "editor navigation rejects two matching but incorrect states at every step",
     "editor receipts bind the package, host, hover limits and visible theme history",
