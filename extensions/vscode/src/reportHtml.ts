@@ -1,3 +1,4 @@
+import { reportStamp } from "./reportCalendar";
 import { companionControls, escapeHtml, reportViewHeader } from "./reportChrome";
 import { reportDetails } from "./reportDetails";
 import { companionStyle } from "./reportStyles";
@@ -32,7 +33,7 @@ export interface ControlState {
 }
 
 export function decorateUsageReport(html: string, state: ControlState, cspSource: string,
-  retained?: { verifiedAt: number; error?: string }): string {
+  retained?: { verifiedAt: number; error?: string; nowPartial?: boolean }): string {
   // The issued breakdown and timing charts can be tens of MB. Pass them
   // through untouched unless the collector also put notices in that tail.
   const end = html.lastIndexOf("</main>");
@@ -41,9 +42,11 @@ export function decorateUsageReport(html: string, state: ControlState, cspSource
   const { content, issued, footer } = split < 0 ? { content: html, issued: "", footer: "" }
     : collectUsageWarnings(html.slice(0, split), state, retained?.error, html.slice(split, end));
   const status = retained
-    ? `<span role="status" class="cu-retained">${retained.error ? "" : "Refreshing usage · "}Last verified ${escapeHtml(new Date(retained.verifiedAt).toLocaleString())}</span>`
+    ? `<span role="status" class="cu-retained">${retained.error ? "" : "Refreshing usage · "}Last verified ${escapeHtml(reportStamp(new Date(retained.verifiedAt), state.reportScope?.timezone))}</span>`
     : undefined;
-  const chrome = companionControls(state) + reportViewHeader(state, status);
+  const caution = retained?.nowPartial
+    ? '<p class="capture-coverage" role="status">Latest history is partial. Showing the previous report.</p>' : "";
+  const chrome = companionControls(state) + reportViewHeader(state, status) + caution;
   const head = applyThemeAttribute(reportDetails(content), state.theme)
     .replace(/<head\b[^>]*>/i, head => head + companionCsp(cspSource))
     .replace(/<\/head>/i, end => companionStyle() + end)
@@ -52,11 +55,11 @@ export function decorateUsageReport(html: string, state: ControlState, cspSource
 }
 
 export function retainUsageReport(html: string, state: ControlState, cspSource: string,
-  verifiedAt: number, error?: string): string {
+  verifiedAt: number, error?: string, nowPartial = false): string {
   // These are the commands issued by the old evidence, before the extension
   // adds its current selection controls. No history or chart link survives.
   const readOnly = html.replace(/\s+href=(?:"command:[^"]*"|'command:[^']*')/giu, ' aria-disabled="true"');
-  return decorateUsageReport(readOnly, state, cspSource, { verifiedAt, error });
+  return decorateUsageReport(readOnly, state, cspSource, { verifiedAt, error, nowPartial });
 }
 
 export function renderStorageReport(snapshot: StorageSnapshot, state: ControlState, cspSource: string): string {

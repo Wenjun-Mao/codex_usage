@@ -45,6 +45,7 @@ use std::path::Path;
 pub use archive::ArchiveTiming;
 pub use backfill::image_status;
 pub use images::{ImageBatch, ImageReplay, VerifiedPrefix, verified_prefix};
+pub use projection::Compaction;
 
 /// Capture the four historical slots as one publication. The caller owns
 /// writer admission. Speed-only work never advances the monetary revision.

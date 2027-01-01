@@ -5,7 +5,7 @@ use crate::{
     tables,
     temporal::{detail, empty, no_data},
 };
-use chrono::{Datelike, Days, Months, NaiveDate, Offset, Timelike};
+use chrono::{Datelike, Days, Months, NaiveDate, Timelike};
 use std::{collections::BTreeMap, fmt::Write};
 use usage_query::{CostSum, Measure, RoleSplit, Selection, Usage, calendar_label};
 use usage_view::{escape, number};
@@ -35,35 +35,23 @@ struct Bar {
 }
 
 fn hourly(data: &Usage, s: &Selection) -> Vec<Bar> {
-    let Some(date) = s.start else {
+    let (Some(date), Some(start), Some(end)) = (s.start, s.start_us, s.end_us) else {
         return Vec::new();
     };
-    let mut slots = BTreeMap::<(u32, i32), RoleSplit>::new();
-    if let (Some(start), Some(end)) = (s.start_us, s.end_us) {
-        for instant in (start..end).step_by(3_600_000_000) {
-            if let Some(utc) = chrono::DateTime::from_timestamp_micros(instant) {
-                let t = utc.with_timezone(&s.timezone);
-                slots
-                    .entry((t.hour(), t.offset().fix().local_minus_utc()))
-                    .or_default();
-            }
-        }
-    }
-    if let Some(day) = data.days.get(&date) {
-        slots.extend(day.hourly_roles.iter().map(|(&k, &v)| (k, v)));
-    }
-    let mut rows = slots.into_iter().collect::<Vec<_>>();
-    rows.sort_by_key(|&((hour, offset), _)| (hour as i64) * 3600 - i64::from(offset));
-    rows.into_iter()
-        .map(|((h, offset), roles)| {
+    let day = data.days.get(&date);
+    usage_query::civil_hours(start, end, s.timezone)
+        .map(|hour| {
+            let roles = day
+                .and_then(|d| d.hourly_roles.get(&hour.slot))
+                .copied()
+                .unwrap_or_default();
             let mut cost = CostSum::default();
             for r in roles {
                 cost.add(r.usd);
             }
-            let zone = chrono::FixedOffset::east_opt(offset).unwrap();
             Bar {
-                label: format!("{h:02}"),
-                title: format!("{date} {h:02}:00 UTC{zone}"),
+                label: format!("{:02}", hour.local.hour()),
+                title: hour.local.format("%Y-%m-%d %H:%M UTC%:z").to_string(),
                 cost,
                 tokens: roles[0].tokens + roles[1].tokens,
                 unpriced: roles[0].unpriced + roles[1].unpriced,
@@ -117,9 +105,9 @@ fn calendar(data: &Usage, grain: &str) -> Vec<Bar> {
         .collect()
 }
 
-fn role(m: Measure) -> String {
+fn role(m: Measure, none: &str) -> String {
     if m.tokens == 0 {
-        return "No usage".into();
+        return none.into();
     }
     format!(
         "{} · {} tokens",
@@ -158,14 +146,15 @@ fn bars(data: &Usage, s: &Selection, grain: &str, partial: bool, compact: bool) 
         r#"<div class="daily-bar-chart temporal-{grain}" style="--bar-count: {n}; --bar-min-width: {width}px" role="group" aria-label="{title}"><div class="chart-max-label"><span class="for-cost">{cost_label}</span><span class="for-tokens">{} tokens max {grain}</span></div><div class="daily-bars">"#,
         number(peak_tokens)
     );
+    let none = if partial {
+        "No verified usage"
+    } else {
+        "No usage"
+    };
     for (idx, b) in buckets.into_iter().enumerate() {
         let usd = b.cost.total();
         let info = if b.tokens == 0 {
-            if partial {
-                "No verified usage".into()
-            } else {
-                "No usage".into()
-            }
+            none.into()
         } else {
             detail(usd, b.unpriced, b.tokens)
         };
@@ -175,8 +164,8 @@ fn bars(data: &Usage, s: &Selection, grain: &str, partial: bool, compact: bool) 
             escape(&covered(usage_view::money(usd), b.unpriced, b.tokens))
         };
         let sub = b.roles[1];
-        let root = role(b.roles[0]);
-        let agent = role(sub);
+        let root = role(b.roles[0], none);
+        let agent = role(sub, none);
         let (main, label) = (&b.title, &b.label);
         let tokens = if b.tokens == 0 {
             String::new()

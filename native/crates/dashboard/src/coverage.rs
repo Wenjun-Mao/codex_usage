@@ -3,7 +3,11 @@ use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat};
 use regex::Regex;
 use rusqlite::Connection;
 use serde_json::Value;
-use std::{collections::BTreeMap, fmt::Write, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    sync::LazyLock,
+};
 use usage_query::{Project, Selection, transitions};
 use usage_view::{escape, number};
 
@@ -108,12 +112,59 @@ fn warning_limit_keeps_newest_then_breaks_ties_by_name() {
     assert!(dated.ends_with("D (2026-12-01) and 1 more"));
 }
 
+fn headline(status: &Value) -> String {
+    let coverage = &status["coverage"];
+    if coverage["complete"] == true && !failed(status) {
+        return String::new();
+    }
+    let mut text = if failed(status) {
+        String::from("Latest capture did not finish.")
+    } else {
+        String::from("Partial history.")
+    };
+    let pending = count(&coverage["pending_files"]);
+    if pending > 0 {
+        write!(
+            text,
+            " {} {} pending.",
+            number(pending),
+            if pending == 1 { "file" } else { "files" }
+        )
+        .unwrap();
+    }
+    format!(
+        r#"<p class="capture-coverage" role="status">{text} Totals include verified usage only.</p>"#
+    )
+}
+
+pub(super) struct ProjectCoverage {
+    pub headline: String,
+    pub notice: String,
+    pub pending_roots: BTreeMap<String, NaiveDate>,
+}
+
+/// Stable grouping keys only, for matching rows in the same pinned snapshot.
+/// They are private join keys, not labels to include in a public projection.
+pub fn pending_project_keys(
+    db: &Connection,
+    s: &Selection,
+    status: &Value,
+) -> Result<BTreeSet<String>> {
+    Ok(projects(db, s, status)?.pending_roots.into_keys().collect())
+}
+
 // Never guess a project from a stale path, nor infer the missing event's date.
-pub fn projects(db: &Connection, s: &Selection, status: &Value) -> Result<String> {
+pub(super) fn projects(db: &Connection, s: &Selection, status: &Value) -> Result<ProjectCoverage> {
+    let mut coverage = ProjectCoverage {
+        headline: headline(status),
+        notice: String::new(),
+        pending_roots: BTreeMap::new(),
+    };
     let mut notes = Vec::new();
     if status["coverage"]["complete"] != true {
         let mut stmt=db.prepare("select s.is_missing,s.stale_reason='paginated_history_opening_counter_unavailable' and s.size_bytes<=g.captured_size,
-            e.task_id,e.parent_task_id,e.timestamp,p.project_key,p.label,c.project_aliases_json
+            e.task_id,e.parent_task_id,e.timestamp,p.project_key,p.label,c.project_aliases_json,
+            e.usage_role='root' and s.size_bytes>g.captured_size
             from ledger_sources s
             left join ledger_generations g on g.source_id=s.source_id and g.status='trusted'
             left join ledger_usage_events e on e.generation_id=g.generation_id and e.source_record_index=g.record_count-1
@@ -175,14 +226,20 @@ pub fn projects(db: &Connection, s: &Selection, status: &Value) -> Result<String
                 unnamed += 1;
                 continue;
             }
+            let day = at.with_timezone(&s.timezone).date_naive();
             let target = if row.get::<_, bool>(0)? {
                 &mut retained
             } else if row.get::<_, Option<bool>>(1)?.unwrap_or(false) {
                 &mut openings
             } else {
+                // Only a known root with unread bytes can mark a row. A
+                // subagent may inherit a different project from its parent.
+                if row.get::<_, bool>(8)? {
+                    let entry = coverage.pending_roots.entry(p.key).or_insert(day);
+                    *entry = day.max(*entry);
+                }
                 &mut pending
             };
-            let day = at.with_timezone(&s.timezone).date_naive();
             let item = target.entry(p.label).or_insert(day);
             *item = day.max(*item);
         }
@@ -232,13 +289,13 @@ pub fn projects(db: &Connection, s: &Selection, status: &Value) -> Result<String
         }
         notes.insert(0, "Latest capture did not finish.".into());
     }
-    if notes.is_empty() {
-        return Ok(String::new());
+    if !notes.is_empty() {
+        coverage.notice = format!(
+            "<p class=\"notice warning\">{}</p>",
+            escape(&notes.join(" "))
+        );
     }
-    Ok(format!(
-        "<p class=\"notice warning\">{}</p>",
-        escape(&notes.join(" "))
-    ))
+    Ok(coverage)
 }
 
 fn move_time(at: DateTime<FixedOffset>) -> String {

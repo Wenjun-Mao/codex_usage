@@ -1,3 +1,4 @@
+import { calendarDay, reportZone } from "./reportCalendar";
 import type { ControlState } from "./reportHtml";
 import { icon } from "./reportIcons";
 
@@ -37,12 +38,14 @@ function freshness(state: ControlState): string {
   const source = state.view === "storage" ? "storage inventory" : state.cacheHit ? "render cache" : "ledger";
   const date = new Date(state.lastCaptureAt);
   const valid = Number.isFinite(date.getTime());
-  const stamp = valid ? date.toLocaleString() : state.lastCaptureAt;
+  const timeZone = reportZone(state.reportScope?.timezone);
+  const stamp = valid ? date.toLocaleString(undefined, { timeZone }) : state.lastCaptureAt;
   const failed = state.lastCaptureFailed;
   const full = failed ? "Last attempt" : stamp ? "Last captured" : "Not captured yet";
   const detail = `${full} ${stamp} · Loaded in ${state.loadedSeconds.toFixed(2)}s · ${source} · v${state.version}`;
-  const sameDay = date.toDateString() === new Date().toDateString();
+  const sameDay = valid && calendarDay(date, timeZone) === calendarDay(new Date(), timeZone);
   const time = valid ? date.toLocaleString(undefined, {
+    timeZone,
     ...(!sameDay ? { month: "short", day: "numeric", year: "numeric" } : {}),
     hour: "numeric", minute: "2-digit",
   }) : stamp;

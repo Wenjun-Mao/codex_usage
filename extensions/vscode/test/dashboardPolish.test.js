@@ -145,3 +145,10 @@ test("pricing and section help remain accessible without enabling scripts or cha
   assert.match(html, /side chats stored/);
   assert.doesNotMatch(html, /<script|onclick=/);
 });
+
+test("partial capture stays next to totals when detailed warnings move below the charts", () => {
+  const status = '<p class="capture-coverage" role="status">Partial history. 2 files pending.</p>';
+  const [body, end] = footer(render(ledger + status + '<div class="kpi">Verified</div>' + speed));
+  assert.ok(body.includes(status + '<div class="kpi">Verified</div>'));
+  assert.ok(end.includes("Incomplete ledger coverage.") && !end.includes(status));
+});

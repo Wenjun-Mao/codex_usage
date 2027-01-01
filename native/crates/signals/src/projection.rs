@@ -32,6 +32,8 @@ enum Token {
         scalar: Scalar,
     },
 }
+mod compacted;
+pub use compacted::Compaction;
 mod scalar;
 #[cfg(test)]
 mod tests;
@@ -298,13 +300,21 @@ impl Projection {
             match (expect, c) {
                 ("colon", b':') => frame?.expect = "value".into(),
                 ("comma" | "key_or_end" | "value_or_end", b'}' | b']') => {
-                    if (c == b'}') != (self.stack.pop()?.kind == "object") {
+                    let kind = self.stack.pop()?.kind;
+                    if !matches!(
+                        (c, kind.as_str()),
+                        (b'}', "object" | "envelope") | (b']', "array")
+                    ) {
                         return None;
                     }
                     self.value_done()
                 }
                 ("comma", b',') => {
                     let f = frame?;
+                    // A validated compaction prefix must end with its body.
+                    if f.kind == "envelope" {
+                        return None;
+                    }
                     f.expect = if f.kind == "object" { "key" } else { "value" }.into()
                 }
                 ("key" | "key_or_end", b'"') => {

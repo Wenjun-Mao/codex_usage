@@ -78,3 +78,27 @@ test("quota freshness and elapsed deadlines refresh without ledger mutations", (
     Date.now = originalNow;
   }
 });
+
+test("coverage and allowance evidence refresh in either direction at one revision", () => {
+  const sample = status({
+    speed: { revision: 1, metric_version: 2, complete: 1, pending: 1, unmeasurable: 0 },
+    image_backfill: { status: "pending", complete: false, pending_tasks: 1 },
+    plan_allowance: { probe_age_seconds: 5, probe_status: "fresh", active_buckets: [
+      { limit_id: "codex", duration_minutes: 10080, resets_at: 101, used_percent: 20 },
+    ] },
+  });
+  const fingerprint = usageStatusFingerprint(sample);
+  const quota = sample.plan_allowance;
+  for (const patch of [
+    { speed: { ...sample.speed, pending: 0, complete: 2 } },
+    { image_backfill: { status: "complete", complete: true, pending_tasks: 0 } },
+    ...[{ used_percent: 30 }, { resets_at: 102 }].map(change =>
+      ({ plan_allowance: { ...quota, active_buckets: [{ ...quota.active_buckets[0], ...change }] } })),
+  ]) {
+    const changed = { ...sample, ...patch };
+    assert.equal(usageReportNeedsRefresh(fingerprint, changed), true);
+    assert.equal(usageReportNeedsRefresh(usageStatusFingerprint(changed), sample), true);
+  }
+  assert.equal(usageReportNeedsRefresh(fingerprint, { ...sample,
+    plan_allowance: { ...quota, diagnostics: "irrelevant", probe_age_seconds: 10 } }), false);
+});

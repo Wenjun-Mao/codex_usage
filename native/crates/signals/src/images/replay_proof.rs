@@ -1,6 +1,7 @@
 //! A final operation alone cannot distinguish a matched suffix from a new
 //! direct operation that happens to reuse the same call ID. Retain only the
-//! transition and digest of its allowlisted projection in the staged chain.
+//! transition and digest in the staged chain. On replay, a matched typed
+//! completion can also prove an independently backfilled allowlisted item.
 use super::{ImageBatch, Operation};
 use crate::{encoding::dump, session::Session};
 use anyhow::{Context, Result, ensure};
@@ -20,6 +21,7 @@ enum Phase {
     Invoke,
     Update,
     Settle,
+    SettleWithItem(Box<Operation>),
     Direct,
     ImageItem(String),
     Invalid,
@@ -33,7 +35,30 @@ pub(super) struct Step {
 }
 
 impl Step {
-    pub(super) fn new(session: &Session, kind: &str, op: &Operation) -> Self {
+    pub(super) fn image_item(op: &Operation) -> Self {
+        let mut facts = json!(op);
+        let fingerprint = digest(facts.clone());
+        facts["timestamp"] = Value::Null;
+        Self {
+            call: op.tool_call_id.clone(),
+            phase: Phase::ImageItem(digest(facts)),
+            fingerprint,
+        }
+    }
+
+    pub(super) fn paired_item(&self) -> Option<(&str, &Operation)> {
+        match &self.phase {
+            Phase::SettleWithItem(item) => Some((&self.call, item)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn new(
+        session: &Session,
+        kind: &str,
+        op: &Operation,
+        item: Option<Operation>,
+    ) -> Self {
         let pending = op.outcome == "attempted";
         let meta = &session.metadata;
         let root = [
@@ -46,11 +71,7 @@ impl Step {
         .unwrap_or(&meta.session_id);
         let phase = match kind {
             "function_call" | "custom_tool_call" if pending => Phase::Invoke,
-            "item_completed" if op.is_item() => {
-                let mut facts = json!(op);
-                facts["timestamp"] = Value::Null;
-                Phase::ImageItem(digest(facts))
-            }
+            "item_completed" if op.is_item() => return Self::image_item(op),
             "function_call_output" | "custom_tool_call_output" | "item_completed"
                 if op.task_id == meta.session_id
                     && op.root_task_id == *root
@@ -60,6 +81,8 @@ impl Step {
             {
                 if pending {
                     Phase::Update
+                } else if let Some(receipt) = item.filter(Operation::is_item) {
+                    Phase::SettleWithItem(Box::new(receipt))
                 } else {
                     Phase::Settle
                 }
@@ -106,7 +129,7 @@ impl ImageBatch {
                     ensure!(previous.is_none(), CONFLICT);
                     pending.push(id);
                 }
-                Phase::Update | Phase::Settle => {
+                Phase::Update | Phase::Settle | Phase::SettleWithItem(_) => {
                     pending.remove(was_pending.context(CONFLICT)?);
                     if matches!(step.phase, Phase::Update) {
                         pending.push(id);

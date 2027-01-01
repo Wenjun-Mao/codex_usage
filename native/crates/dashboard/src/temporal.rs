@@ -1,7 +1,9 @@
 //! Local-calendar aggregation shares the exact selected daily/hourly facts.
 use crate::{summary::fixed_cost_html, tables};
+use anyhow::{Context, Result};
+use chrono_tz::Tz;
 use std::fmt::Write;
-use usage_query::Usage;
+use usage_query::{Usage, civil_hours, midnight};
 use usage_view::{escape, number};
 
 pub fn detail(usd: f64, missing: i64, tokens: i64) -> String {
@@ -31,10 +33,10 @@ pub fn no_data(partial: bool, interval: &str) -> String {
     }
 }
 
-fn grid(data: &Usage, partial: bool, compact: bool) -> String {
+fn grid(data: &Usage, tz: Tz, partial: bool, compact: bool) -> Result<String> {
     let title = "Hourly usage heatmap";
     if data.days.is_empty() {
-        return empty(title, &no_data(partial, "hourly "), compact);
+        return Ok(empty(title, &no_data(partial, "hourly "), compact));
     }
     let max = data
         .days
@@ -74,6 +76,11 @@ fn grid(data: &Usage, partial: bool, compact: bool) -> String {
             day.format("%m/%d")
         )
         .unwrap();
+        let start = midnight(tz, *day)?.timestamp_micros();
+        let end = midnight(tz, day.succ_opt().context("calendar overflow")?)?.timestamp_micros();
+        let slots = civil_hours(start, end, tz)
+            .map(|v| v.slot)
+            .collect::<Vec<_>>();
         for h in 0..24 {
             let total = d.hours.get(&h);
             let bucket = total.map_or(0, |t| level(t.usd, max));
@@ -83,27 +90,31 @@ fn grid(data: &Usage, partial: bool, compact: bool) -> String {
             } else {
                 ""
             };
+            let none = if partial {
+                "No verified usage"
+            } else {
+                "No usage"
+            };
             let mut info = total
                 .map(|t| detail(t.usd, t.unpriced(), t.total()))
-                .unwrap_or_else(|| {
-                    if partial {
-                        "No verified usage".into()
-                    } else {
-                        "No usage".into()
+                .unwrap_or_else(|| none.to_owned());
+            // A fold exists even when only one side had a recorded response.
+            let occurrences = slots.iter().filter(|(hour, _)| *hour == h);
+            match occurrences.clone().count() {
+                0 => info = "Skipped by clock change".to_owned(),
+                1 => {}
+                _ => {
+                    for slot in occurrences {
+                        let zone = chrono::FixedOffset::east_opt(slot.1).unwrap();
+                        let value = d
+                            .hourly_roles
+                            .get(slot)
+                            .map(|[a, b]| {
+                                detail(a.usd + b.usd, a.unpriced + b.unpriced, a.tokens + b.tokens)
+                            })
+                            .unwrap_or_else(|| none.to_owned());
+                        write!(info, " | UTC{zone}: {value}").unwrap();
                     }
-                });
-            // A wall-clock cell may contain two occurrences. Keep the
-            // aggregate and label both constituent readings with offsets.
-            let repeats = d.hourly_roles.range((h, i32::MIN)..=(h, i32::MAX));
-            if repeats.clone().take(2).count() > 1 {
-                for ((_, offset), [a, b]) in repeats.rev() {
-                    let zone = chrono::FixedOffset::east_opt(*offset).unwrap();
-                    write!(
-                        info,
-                        " | UTC{zone}: {}",
-                        detail(a.usd + b.usd, a.unpriced + b.unpriced, a.tokens + b.tokens)
-                    )
-                    .unwrap();
                 }
             }
             let main = format!("{day} {h:02}:00");
@@ -111,18 +122,18 @@ fn grid(data: &Usage, partial: bool, compact: bool) -> String {
         }
     }
     html.push_str("</div>");
-    html
+    Ok(html)
 }
 
-pub fn heatmap(data: &Usage, partial: bool, compact: bool) -> String {
-    let grid = grid(data, partial, compact);
+pub fn heatmap(data: &Usage, tz: Tz, partial: bool, compact: bool) -> Result<String> {
+    let grid = grid(data, tz, partial, compact)?;
     let basis = if data.all.total.unpriced() > 0 {
         r#"<p class="for-cost muted">Striped hours include unpriced tokens. Color shows only known API cost.</p>"#
     } else {
         ""
     };
     let details = tables::folded(tables::aggregate("Hourly", data, partial));
-    format!(
+    Ok(format!(
         r#"<section class="section" data-report-section="hourly-heatmap"><h2>Hourly Heatmap</h2>{basis}<div class="chart-scroll heatmap-chart-scroll">{grid}</div>{details}</section>"#
-    )
+    ))
 }

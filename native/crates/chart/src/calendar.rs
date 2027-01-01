@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Days, NaiveDate, Offset, SecondsFormat, Timelike, Utc};
+use chrono::{DateTime, Days, NaiveDate, SecondsFormat, Utc};
 use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension};
 use usage_account::Account;
@@ -171,42 +171,22 @@ pub struct Bucket {
 }
 
 fn hours(out: &mut Vec<Bucket>, day: NaiveDate, span: Span, tz: Tz, domain: Span) {
-    // Walk actual instants. A local floor can be nonexistent, and even
-    // a repeated fractional hour needs its own offset and UTC key.
-    let identity = |t| {
-        let d = local(t, tz);
-        (d.hour(), d.offset().fix().local_minus_utc())
-    };
-    let mut start = span.start;
-    while start < span.end {
-        let d = local(start, tz);
-        let slot = identity(start);
-        let next_hour = start + i64::from(3600 - d.minute() * 60 - d.second()) * US;
-        let mut end = next_hour.min(span.end);
-        if identity(end - US) != slot {
-            let mut lo = start;
-            let mut hi = end - US;
-            while hi - lo > US {
-                let mid = lo + ((hi - lo) / US / 2) * US;
-                if identity(mid) == slot {
-                    lo = mid
-                } else {
-                    hi = mid
-                }
-            }
-            end = hi;
+    for hour in usage_query::civil_hours(span.start, span.end, tz) {
+        let d = hour.local;
+        let bounds = Span {
+            start: d.timestamp_micros(),
+            end: hour.end_us,
         }
-        let bounds = Span { start, end }.clip(domain);
+        .clip(domain);
         if bounds.start < bounds.end {
             out.push(Bucket {
                 day,
                 bounds,
-                slot: Some(slot),
+                slot: Some(hour.slot),
                 key: d.to_utc().to_rfc3339_opts(SecondsFormat::Secs, false),
                 label: d.format("%H:%M %z").to_string(),
             });
         }
-        start = end;
     }
 }
 

@@ -3,7 +3,7 @@ use crate::{
     counters::Usage,
     history::{Baseline, History},
     inventory::{Guards, Input, Inventory, Source},
-    parser::{Parsed, Record, parse},
+    parser::{Mode, Parsed, Record, parse},
     project::Project,
     reader::MAX_ROW,
     state::State,
@@ -177,7 +177,13 @@ impl Replay {
                 .as_ref()
                 .map(|p| (p.guards.offset, p.state.clone()))
                 .unwrap_or_else(|| (0, State::initial(source)));
-            let next = parse(source, &mut history, state, start, false, false)?;
+            let next = parse(
+                source,
+                &mut history,
+                state,
+                start,
+                Mode::Replay { rebound: false },
+            )?;
             ensure!(
                 !next.conflict && next.guards.offset > start,
                 "archive parser stalled"

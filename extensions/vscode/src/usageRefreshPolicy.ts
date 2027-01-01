@@ -8,12 +8,15 @@ export function captureFailed(status: Pick<AgentStatus, "last_capture_outcome">)
 
 export function usageStatusFingerprint(status: UsageStatus): string {
   const { coverage } = status;
-  const quota = status.plan_allowance;
+  const { plan_allowance: quota, image_backfill: images, speed } = status;
+  const now = Date.now() / 1000;
   return JSON.stringify([
     status.ledger_revision,
     captureFailed(status),
-    status.speed?.revision ?? null,
-    status.speed?.metric_version ?? null,
+    speed && [speed.revision, speed.metric_version, speed.complete, speed.pending, speed.unmeasurable,
+      Object.entries(speed.reasons ?? {}).sort(([a], [b]) => a.localeCompare(b))],
+    images && [images.status, images.complete, images.artifacts_total, images.tasks_total,
+      images.tasks_completed, images.tasks_unavailable, images.pending_tasks],
     status.report_scope ?? null,
     coverage.complete,
     coverage.fraction,
@@ -23,8 +26,10 @@ export function usageStatusFingerprint(status: UsageStatus): string {
     coverage.pending_files,
     coverage.pending_bytes,
     quota?.probe_status ?? null,
-    quota?.active_buckets.map(bucket => [bucket.limit_id, bucket.duration_minutes,
-      bucket.resets_at !== null && bucket.resets_at <= Date.now() / 1000]) ?? null,
+    quota?.plan,
+    quota?.active_buckets.map(b => [b.limit_id, b.slot, b.plan, b.duration_minutes,
+      b.used_percent, b.reset_credits, b.timestamp, b.resets_at, b.resets_at !== null && b.resets_at <= now]),
+    quota?.recovery && [quota.recovery.total, quota.recovery.complete, quota.recovery.pending, quota.recovery.unavailable],
   ]);
 }
 

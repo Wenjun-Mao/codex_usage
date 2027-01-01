@@ -80,6 +80,17 @@ test('local preflight cannot reuse stale or incomplete evidence and unknown inpu
   assert.equal(pass.status, 'local-preflight-only');
   assert.deepEqual(pass.identity.suites, []);
   assert.deepEqual(pass.fast_tests.map(row => row[1]), ['scripts/qualify_checks.py', 'scripts/qualify_checks.py', 'test']);
+  const rust = pass.fast_tests[2];
+  const targets = rust.filter((_, i) => rust[i - 1] === '--test');
+  for (const name of ['differential', 'released_inputs', 'monetary', 'comparison_ranking', 'reconcile',
+    'clock', 'overview', 'allowance_replacement_wording', 'allowance_replacement_saturation',
+    'presentation', 'returned', 'history', 'archive', 'image_items', 'media_replacement_projection']) {
+    assert.ok(targets.includes(name), 'missing local preflight: ' + name);
+  }
+  const withoutReconciliation = structuredClone(pass.fast_tests);
+  withoutReconciliation[2].splice(rust.indexOf('reconcile') - 1, 2);
+  const [incomplete] = requests('preflight', { ...docs, receipt: { fast_tests: withoutReconciliation } });
+  assert.ok(incomplete.rejected);
   assert.deepEqual(changed.identity.suites, ['screenshots-allowance', 'speed', 'breakdown', 'overlay', 'hover']);
   assert.deepEqual(renderer.identity.suites, ['screenshots-allowance']);
   assert.deepEqual(empty.identity.suites, ['screenshots-allowance', 'speed']);

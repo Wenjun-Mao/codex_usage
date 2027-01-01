@@ -185,7 +185,7 @@ async function selectRange(): Promise<void> {
       void vscode.window.showErrorMessage("The current collector is out of date and does not support custom report ranges.");
       return;
     }
-    const selectedCustom = await selectCustomRange(customRange());
+    const selectedCustom = await selectCustomRange(customRange(), latestStatus?.report_scope?.timezone);
     if (!selectedCustom) return;
     await contextRef.globalState.update(CUSTOM_RANGE_STATE_KEY, selectedCustom);
   }
@@ -409,13 +409,14 @@ async function refreshFromStatus(client: AgentClient, status: AgentStatus): Prom
   }
 }
 
-function controlState(): Pick<ControlState, "range" | "theme" | "projectCount" | "version" | "lastCaptureAt" | "lastCaptureFailed"> {
+function controlState(): Pick<ControlState, "range" | "theme" | "projectCount" | "version" | "lastCaptureAt" | "lastCaptureFailed" | "reportScope"> {
   const selectedRange = reportRange();
   return {
     range: selectedRange === "custom" ? customRangeLabel() : rangeLabel(selectedRange),
     theme: reportTheme(),
     projectCount: selectedProjects().length,
     version: String(contextRef.extension.packageJSON.version),
+    reportScope: latestStatus?.report_scope,
     lastCaptureAt: latestStatus?.last_capture_at ?? "",
     lastCaptureFailed: latestStatus && captureFailed(latestStatus),
   };

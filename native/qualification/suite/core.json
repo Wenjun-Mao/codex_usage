@@ -6,7 +6,8 @@
   ],
   "native/qualification/report/expected.test.mjs": [
     "agreement between two identical but wrong reports is insufficient",
-    "identical CSV totals do not excuse rewritten role, project or duplicate rows"
+    "identical CSV totals do not excuse rewritten role, project or duplicate rows",
+    "month exports cover the complete local calendar month even on day one"
   ],
   "native/qualification/report/profiles.test.mjs": [
     "report sandbox uses the OS spelling even with a Windows temp alias"

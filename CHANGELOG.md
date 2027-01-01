@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 3.2.1 - 2027-01-01
+
+- Recover verified usage from large task histories that kept growing during
+  capture, including compressed predecessors, mixed image records and
+  very large compaction records.
+- Resume eligible histories that went missing under an older collector,
+  without changing retained usage or guessing at gaps.
+- Show incomplete coverage beside totals and mark affected projects with
+  **History pending**. Refresh coverage and allowance changes even when
+  the ledger revision stays the same.
+- Use the report's local calendar for allowance dates and capture times.
+  Keep repeated and partial hours in order across clock changes.
+
 ## 3.2.0 - 2026-12-31
 
 - Switch the overview between API cost and Tokens. See the headline, stacked

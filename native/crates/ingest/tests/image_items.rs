@@ -1,30 +1,10 @@
 mod common;
+#[path = "common/receipts.rs"]
+mod receipts;
 use common::*;
+use receipts::*;
 use serde_json::{Value, json};
 use std::fs;
-
-fn wrapper(id: &str) -> Value {
-    json!({"type":"response_item","timestamp":TIME,"payload":{
-        "type":"custom_tool_call","name":"exec","call_id":id,
-        "input":"await Promise.all(batch.map(async spec => await tools.image_gen__imagegen({prompt:spec})))"}})
-}
-
-fn returned(id: &str) -> Value {
-    json!({"type":"response_item","timestamp":TIME,"payload":{
-        "type":"custom_tool_call_output","call_id":id,"output":"script running"}})
-}
-
-fn item_id(n: u32) -> String {
-    format!("exec-abcdef01-1234-4567-89ab-{n:012}")
-}
-
-fn done(n: u32) -> Value {
-    json!({"type":"event_msg","timestamp":TIME,"payload":{"type":"item_completed",
-        "thread_id":THREAD,"turn_id":"turn","item":{"type":"Extension","kind":"image_gen.generation",
-        "status":"completed","failure":null,"id":item_id(n),"generationId":format!("abcd1234-1234-4321-9876-{n:012}"),
-        "savedPath":"PRIVATE","result":"SECRET","revisedPrompt":"SECRET",
-        "inputImages":[{"path":"PRIVATE","sha256":"SECRET"}]}}})
-}
 
 fn failed(n: u32) -> Value {
     let mut row = done(n);
@@ -33,14 +13,6 @@ fn failed(n: u32) -> Value {
     item["status"] = json!("failed");
     item["generationId"] = Value::Null;
     row
-}
-
-fn count(f: &Fixture) -> Value {
-    f.scalar(&format!(
-        "select json_array(count(*),sum(output_count),sum(outcome='failed'),
-              sum(json_extract(usage_json,'$.reference_count'))) from ({})",
-        usage_ledger::TRUSTED_IMAGES
-    ))
 }
 
 #[test]
@@ -237,5 +209,109 @@ fn gap_repair_enriches_legacy_metadata_without_dropping_settlements() {
     assert_eq!(result["file_errors"], 0, "{result}");
     assert_eq!(result["rebuilt_files"], 1, "{result}");
     assert_eq!(count(&f), json!([4, 3, 1, 4]));
+    // No independent backfill existed for either wrapper. A replay
+    // must not manufacture new rows even if the reader would deduplicate.
+    assert_eq!(f.scalar::<i64>("select count(*) from image_operations"), 4);
     assert_eq!(f.totals(), [100, 20, 30]);
+}
+
+// A historical pass can see a completion independently after the language
+// writer already attributed it to a wrapper. Both projections are trusted.
+fn paired_gap(backfill: Value) -> Fixture {
+    let f = setup();
+    let (base, page) = f.corpus();
+    let head = fs::read(&base).unwrap();
+    fs::remove_file(&base).unwrap();
+    let mut receipt = done(1);
+    receipt["timestamp"] = json!("2026-10-13T01:00:40Z");
+    append(&page, &[wrapper("batch"), returned("batch"), receipt]);
+    assert_eq!(f.capture()["file_errors"], 0);
+    assert_eq!(f.scalar::<i64>("select count(*) from image_operations"), 1);
+    backfill_receipt(&f, backfill);
+    assert_eq!(f.scalar::<i64>("select count(*) from image_operations"), 2);
+    assert_eq!(f.totals(), [30]);
+    fs::write(base, head).unwrap();
+    append(&page, &[token(180, 6)]);
+    f
+}
+
+#[test]
+fn exact_backfilled_receipt_survives_replay_without_counting_twice() {
+    let mut receipt = done(1);
+    receipt["timestamp"] = json!("2026-10-13T01:00:40Z");
+    let f = paired_gap(receipt);
+    assert_eq!(count(&f), json!([1, 1, 0, 1]));
+    let result = f.capture();
+    assert_eq!(result["rebuilt_files"], 1, "paired image replay: {result}");
+    assert_eq!(f.totals(), [100, 20, 30, 30]);
+    assert_eq!(count(&f), json!([1, 1, 0, 1]));
+    assert_eq!(f.scalar::<i64>("select count(*) from image_operations"), 2);
+    assert_eq!(
+        f.scalar::<i64>(
+            "select count(*) from ledger_image_events a
+        join ledger_generations g using(generation_id)
+        join ledger_image_events b using(tool_call_id,timestamp_us,kind,turn_id,usage_json)
+        where g.status='superseded' and b.generation_id!=a.generation_id"
+        ),
+        2
+    );
+    assert_eq!(f.capture()["file_errors"], 0);
+    assert_eq!(f.totals(), [100, 20, 30, 30]);
+}
+
+#[test]
+fn dual_receipt_in_an_earlier_chunk_survives_a_restart() {
+    use usage_ingest::{CaptureLimits, capture_with_limits};
+    let mut receipt = done(1);
+    receipt["timestamp"] = json!("2026-10-13T01:00:40Z");
+    let f = paired_gap(receipt);
+    append(
+        &f.rollout(PAGE),
+        &[token(190, 7), token(210, 8), token(220, 9)],
+    );
+    let mut staged_item = false;
+    for _ in 0..16 {
+        let limits = CaptureLimits {
+            batch_bytes: 2048,
+            file_bytes: 520,
+        };
+        let result = capture_with_limits(&mut f.open(), &f.home, false, limits, &[]).unwrap();
+        assert_eq!(result["file_errors"], 0, "{result}");
+        assert_eq!(count(&f), json!([1, 1, 0, 1]));
+        assert_eq!(f.scalar::<i64>("select count(*) from image_operations"), 2);
+        if result["rebuilt_files"] == 1 {
+            break;
+        }
+        assert_eq!(result["staged_files"], 1, "{result}");
+        let pending = f.scalar::<String>(
+            "select group_concat(value) from schema_meta where key glob 'native-replay-v1:*'",
+        );
+        assert!(!pending.contains("SECRET") && !pending.contains("PRIVATE"));
+        staged_item |= pending.contains("image-item:");
+    }
+    assert!(staged_item);
+    assert_eq!(f.totals(), [100, 20, 30, 30, 10, 20, 10]);
+    assert_eq!(
+        f.scalar::<i64>("select count(*) from schema_meta where key glob 'native-replay-v1:*'"),
+        0
+    );
+}
+
+#[test]
+fn matching_item_identity_alone_cannot_authorize_an_old_receipt() {
+    let mut changed = done(1);
+    changed["timestamp"] = json!("2026-10-13T01:00:40Z");
+    changed["payload"]["item"]["usage"] = json!({"image_output_tokens":42});
+    for row in [done(1), changed, done(2)] {
+        let f = paired_gap(row);
+        let result = f.capture();
+        assert_eq!(result["rebuilt_files"], 0, "{result}");
+        assert_eq!(result["file_errors"], 1, "{result}");
+        assert_eq!(f.state()["history_gap_ordinal"], 5);
+        assert_eq!(f.scalar::<i64>("select count(*) from image_operations"), 2);
+        assert_eq!(
+            f.scalar::<i64>("select count(*) from ledger_generations where status='superseded'"),
+            0
+        );
+    }
 }

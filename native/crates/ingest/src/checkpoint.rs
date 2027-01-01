@@ -1,3 +1,6 @@
+mod restoration;
+pub(crate) use restoration::{verify_exact_prefix, verify_restoration};
+
 use crate::{
     handoff::FailedInventory,
     inventory::{Guards, Physical, Stamp, sha},
@@ -283,6 +286,20 @@ pub fn unbound_sources(db: &Connection) -> Result<HashMap<String, String>> {
 }
 
 pub fn verify(db: &Connection, key: &str, old: &Saved, full: bool) -> Result<()> {
+    verify_rows(db, key, old, full, old.candidates)
+}
+
+// The Python writer removed every transition candidate on disappearance.
+// Only the staged, exact-prefix restoration may enter with that empty cache.
+pub(super) fn verify_pruned(db: &Connection, key: &str, old: &Saved) -> Result<()> {
+    ensure!(
+        old.receipt.is_none() && old.bound && old.candidates > 0,
+        INVALID
+    );
+    verify_rows(db, key, old, true, 0)
+}
+
+fn verify_rows(db: &Connection, key: &str, old: &Saved, full: bool, candidates: i64) -> Result<()> {
     ensure!(
         (old.valid || old.legacy && old.bound) && !old.protected,
         INVALID
@@ -300,7 +317,7 @@ pub fn verify(db: &Connection, key: &str, old: &Saved, full: bool) -> Result<()>
          from ledger_usage_events where generation_id=?4)
          and exists(select 1 from session_metadata where file_key=?1)",
     )?
-        .query_row(rusqlite::params![key,old.count,old.candidates,generation],|r|r.get(0))?;
+        .query_row(rusqlite::params![key,old.count,candidates,generation],|r|r.get(0))?;
     ensure!(consistent, INVALID);
     if !full {
         return Ok(());
@@ -331,61 +348,4 @@ pub fn verify(db: &Connection, key: &str, old: &Saved, full: bool) -> Result<()>
         .query_row((generation,key),|_|Ok(())).optional()?;
     ensure!(mismatch.is_none(), INVALID);
     Ok(())
-}
-
-pub fn verify_restoration(
-    db: &Connection,
-    key: &str,
-    mut replay: impl Iterator<Item = Result<crate::parser::Record>>,
-) -> Result<usize> {
-    let mut q = db.prepare(
-        "select timestamp, timestamp_us, session_id, turn_id, model, effort, collaboration_mode,
-         project_key, project_aliases_json, cwd, git_repository_url, git_branch, parent_thread_id,
-         usage_role,
-         input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens,
-         reasoning_output_tokens, total_tokens
-         from usage_records where file_key=? order by record_index",
-    )?;
-    let mut rows = q.query([key])?;
-    // An exact opening adds at most one initial delta. Keep both alignments
-    // alive until disambiguated (different events can be visually identical).
-    let mut offsets = vec![0, 1];
-    let mut pair = [replay.next().transpose()?, replay.next().transpose()?];
-    while let Some(row) = rows.next()? {
-        let mut tokens = [0; 6];
-        for (i, n) in tokens.iter_mut().enumerate() {
-            *n = row.get(14 + i)?;
-        }
-        let t = |i| row.get::<_, String>(i);
-        let aliases: Vec<String> = serde_json::from_str(&t(8)?).context(INVALID)?;
-        let mut possible = Vec::new();
-        for shift in offsets {
-            let Some(r) = &pair[shift] else {
-                continue;
-            };
-            if r.usage.array() == tokens
-                && crate::state::iso(r.time) == t(0)?
-                && r.time.timestamp_micros() == row.get::<_, i64>(1)?
-                && r.task == t(2)?
-                && r.turn == t(3)?
-                && r.model == t(4)?
-                && r.effort == t(5)?
-                && r.mode == t(6)?
-                && r.project.key == t(7)?
-                && r.project.aliases == aliases
-                && r.project.cwd == t(9)?
-                && r.project.repository == t(10)?
-                && r.project.branch == t(11)?
-                && r.parent == t(12)?
-                && r.role == t(13)?
-            {
-                possible.push(shift);
-            }
-        }
-        ensure!(!possible.is_empty(), STALE);
-        offsets = possible;
-        pair[0] = pair[1].take();
-        pair[1] = replay.next().transpose()?;
-    }
-    Ok(offsets[0])
 }

@@ -45,8 +45,8 @@ impl Material {
             theme: &s.theme,
             scope,
         };
-        let partial_notice = coverage::projects(db, s, status)?;
-        let partial = !partial_notice.is_empty();
+        let coverage = coverage::projects(db, s, status)?;
+        let partial = !coverage.headline.is_empty();
         let data = summarize(db, s, prices).context("prepare selected usage")?;
         let mut base = Query::new();
         base.insert("range".into(), vec![s.kind.clone()]);
@@ -54,11 +54,12 @@ impl Material {
             SpeedSnapshot::read(db, &filter, &base, s.today).context("prepare output speed")?;
         let overview = speed.report()?;
         let mut before = String::from(comparison::SELECTOR);
+        before += &coverage.headline;
         before += &summary::kpis(&data, s, partial);
         before += &coverage::moves(db, s)?;
         let mut after = crate::trend::trend(&data, s, partial, compact);
-        after += &comparison::render(&data, &overview, &partial_notice, compact);
-        after += &temporal::heatmap(&data, partial, compact);
+        after += &comparison::render(&data, &overview, &coverage, compact);
+        after += &temporal::heatmap(&data, s.timezone, partial, compact)?;
         after += &economics::render(&data, compact, project_group)?;
         let image_filter = Filter {
             projects: s.image_projects(),

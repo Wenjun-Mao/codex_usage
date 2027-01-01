@@ -134,6 +134,11 @@ The status header shows the last capture, next scheduled capture, pending files
 and bytes, baseline progress, and stale-source warnings. Use **Capture Usage**
 when you want current data immediately.
 
+**History pending** marks the last verified project for a root task with
+unread history. Its totals may be low even if subagent usage is visible.
+The last verified date does not tell you when missing activity occurred.
+A gap without a known project still affects overall coverage.
+
 Run **Capture Usage before manually deleting a Codex task**. A scheduled interval
 can leave an uncaptured tail of up to that interval. Once a generation is in the
 ledger, its usage is retained when the JSONL disappears, but Codex Usage cannot

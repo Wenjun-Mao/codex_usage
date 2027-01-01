@@ -21,7 +21,11 @@ FAST_TESTS = [
     ["cargo", "test", "--locked", "--manifest-path", "native/Cargo.toml",
      "-p", "usage-ingest", "-p", "usage-dashboard", "-p", "codex-usage-native",
      "--test", "comparison_ranking", "--test", "differential",
-     "--test", "released_inputs", "--test", "monetary"],
+     "--test", "released_inputs", "--test", "monetary", "--test", "reconcile",
+     "-p", "usage-query", "-p", "usage-signals", "--test", "clock", "--test", "overview",
+     "--test", "allowance_replacement_saturation", "--test", "allowance_replacement_wording",
+     "--test", "presentation", "--test", "returned", "--test", "history", "--test", "archive",
+     "--test", "image_items", "--test", "media_replacement_projection"],
 ]
 DOC_FILES = {"README.md", "CHANGELOG.md", "SUPPORT.md", "LICENSE", "LICENSE.txt",
     "extensions/vscode/README.md", "extensions/vscode/CHANGELOG.md", "extensions/vscode/SUPPORT.md"}

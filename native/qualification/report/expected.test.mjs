@@ -44,3 +44,16 @@ test("identical CSV totals do not excuse rewritten role, project or duplicate ro
   }
   assert.throws(() => check({ ...csv(row), row_count: 0 }), assert.AssertionError);
 });
+
+test("month exports cover the complete local calendar month even on day one", () => {
+  const closed = (at, start, end, body = "") => checkFacts(facts, { range: "month" }, {
+    ...csv(body), filename: "codex-usage-agent-activity-" + start + "_" + end + ".csv",
+  }, "local month", new Date(at));
+  closed("2027-01-01T03:01:35Z", "2026-12-01", "2026-12-31");
+  closed("2027-01-01T05:00:00Z", "2027-01-01", "2027-01-31");
+  closed("2026-11-14T06:00:00Z", "2026-11-01", "2026-11-30", row);
+  closed("2028-02-02T00:00:00Z", "2028-02-01", "2028-02-29");
+  closed("2027-02-02T00:00:00Z", "2027-02-01", "2027-02-28");
+  assert.throws(() => closed("2027-01-01T05:00:00Z", "2027-01-01", "2027-01-01"), assert.AssertionError);
+  assert.throws(() => closed("2027-01-01T03:01:35Z", "2027-01-01", "2027-01-31"), assert.AssertionError);
+});

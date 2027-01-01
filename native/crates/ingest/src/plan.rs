@@ -3,7 +3,7 @@ use crate::{
     checkpoint::{self, Catalog, DEPENDENCY, INVALID, STALE, Saved},
     history::History,
     inventory::{Inventory, Physical, Stamp},
-    parser::{Parsed, parse},
+    parser::{Mode, Parsed, parse},
     rebind::rebind,
     schedule::{self, DEFER, EXTRA, Schedule},
     state::State,
@@ -20,6 +20,7 @@ pub const SHORT: &str = "paginated_history_replica_shorter_than_retained_prefix"
 #[derive(Default)]
 pub struct Group {
     pub stage: bool,
+    pub pruned: bool,
     pub files: Vec<usize>,
     pub members: Vec<(String, Stamp)>,
     pub issue: Option<String>,
@@ -187,8 +188,22 @@ pub fn groups(
                     || p.inode != s.stamp.inode
                     || p.device != s.stamp.device
                     || p.error == "paginated_history_source_unavailable");
-            g.stage = restoring(p, h.inventory) || p.pending || p.legacy || reinstated;
-            if p.legacy && g.issue.is_none() {
+            g.pruned = g.issue.is_none()
+                && g.files.len() == 1
+                && s.name() == p.path
+                && crate::stage::returned::eligible(db, key, p)?;
+            g.stage = restoring(p, h.inventory) || p.pending || p.legacy || reinstated || g.pruned;
+            // The old INVALID diagnosis warrants one fresh proof, not an
+            // unlimited replay of an already disproved, unchanged prefix.
+            if g.pruned
+                && p.error == crate::stage::returned::CONFLICT
+                && !p.missing
+                && p.size == s.stamp.size
+                && p.mtime == s.stamp.mtime
+            {
+                g.issue = Some(p.error.clone());
+            }
+            if (p.legacy || g.pruned) && g.issue.is_none() {
                 let cost = schedule::guard_bytes(p.guards.offset)
                     + s.stamp.size.min(crate::inventory::WINDOW);
                 if upgrades >= 32 || upgrade_bytes + cost > 1 << 20 || cost > EXTRA - h.extra {
@@ -199,7 +214,10 @@ pub fn groups(
                     h.extra += cost;
                 }
             }
-            if !(p.valid || p.legacy && p.bound) || p.protected || !retry::allowed(p, g.stage) {
+            if !(p.valid || p.legacy && p.bound)
+                || p.protected
+                || !(g.pruned || retry::allowed(p, g.stage))
+            {
                 g.issue = Some(INVALID.into());
             } else if p
                 .state
@@ -376,8 +394,9 @@ pub fn prepare(
             rebind(db, key, p, source, &windows, &mut state)?;
         }
     }
-    let parsed = parse(source, h, state, offset, old.is_none(), false)
-        .map_err(|e| retry::parse_error(e, append))?;
+    let mode = if append { Mode::Append } else { Mode::Initial };
+    let parsed =
+        parse(source, h, state, offset, mode).map_err(|e| retry::parse_error(e, append))?;
     ensure!(
         checkpoint::valid_owner(&parsed.state, key, source.id.as_ref()),
         INVALID

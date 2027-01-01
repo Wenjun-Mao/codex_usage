@@ -24,11 +24,19 @@ fn priced(used: &[f64], costs: &[i64]) -> Case {
 
 #[test]
 fn first_full_freezes_the_fit_through_a_small_correction() -> Result<()> {
-    let out = priced(
+    let mut c = priced(
         &[0., 25., 50., 75., 99., 100., 100., 99., 100.],
         &[0, 375, 375, 375, 360, 115, 200, 200, 200],
-    )
-    .run()?;
+    );
+    // The latest reading crosses midnight, but the fitted data does not.
+    c.timezone = "America/Noronha";
+    let out = c.run()?;
+    assert_eq!(out.report["headline"]["fit_end"], at(1.).to_rfc3339());
+    assert_eq!(out.report["headline"]["end"], at(2.).to_rfc3339());
+    assert!(
+        out.html.contains("<p>Observed 2026-09-30 ·")
+            || out.html.contains("<p>Observed 2026-09-30</p>")
+    );
     let e = &out.report["windows"][0]["estimate"];
     assert_eq!(out.page["sizes"], json!([9]));
     assert_eq!(e["value"], 1500.);

@@ -39,6 +39,7 @@ export class LastVerifiedUsage {
     controls: ControlState;
     ledgerRevision: number;
     captureAt: number;
+    complete: boolean;
     at: number;
   };
 
@@ -58,6 +59,7 @@ export class LastVerifiedUsage {
   accept(collector: string, query: string, report: RenderedReport, controls: ControlState, now = Date.now()): void {
     this.frame = { scope: scope(collector, query, report.report_scope, report.status, now),
       collector, query, html: report.html, controls, ledgerRevision: report.ledger_revision,
+      complete: report.status.coverage?.complete === true,
       captureAt: Date.parse(report.status.last_capture_at), at: now };
   }
 
@@ -73,7 +75,8 @@ export class LastVerifiedUsage {
     const retainedControls = { ...frame.controls, theme: controls.theme,
       ...(currentFailure ? { lastCaptureAt: status.last_capture_at, lastCaptureFailed: true } : {}) };
     return {
-      html: retainUsageReport(frame.html, retainedControls, cspSource, frame.at, error),
+      html: retainUsageReport(frame.html, retainedControls, cspSource, frame.at, error,
+        frame.complete && status.ledger_revision >= frame.ledgerRevision && status.coverage?.complete === false),
       dayEnd: requested.dayEnd,
     };
   }

@@ -1,6 +1,10 @@
+#[path = "archive/commit.rs"]
+mod commit;
 mod common;
 #[path = "common/archive.rs"]
 mod compressed;
+#[path = "common/receipts.rs"]
+mod receipts;
 use anyhow::{Result, bail};
 use common::*;
 use compressed::archive;

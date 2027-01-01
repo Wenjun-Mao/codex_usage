@@ -114,6 +114,94 @@ fn exact_history_across_clock_fold_and_page_boundary() -> Result<()> {
 }
 
 #[test]
+fn pending_root_indicator_follows_the_project_key_not_the_display_name_or_day() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("private/test.db");
+    let mut db = usage_ledger::open_writer(&path)?;
+    let tx = db.transaction()?;
+    // The root's last verified usage is yesterday in Toronto. Today only
+    // its subagent and an unrelated namesake are visible. The namesake
+    // has twice the tokens but costs less because all its reads are cached.
+    tx.execute_batch(r#"
+        insert into ledger_projects values
+            (1,'alpha','Studio','[]',''),(2,'beta','Studio','[]','');
+        insert into ledger_contexts values
+            (1,'alpha',1,'','','','','','[]'),(2,'beta',2,'','','','','','[]');
+        insert into ledger_models values(1,'gpt-5.4');
+        insert into ledger_tasks values
+            ('a','','root','a',1,'','',''),('b','a','subagent','a',1,'','',''),
+            ('c','','root','c',2,'','','');
+        insert into ledger_sources values
+            (1,'s1','one','dir','active','1','1',50,1,'',null,0,1,'stale',''),
+            (2,'s2','two','dir','active','1','2',10,1,'',null,0,0,'',''),
+            (3,'s3','three','dir','active','1','3',10,1,'',null,0,0,'','');
+        insert into ledger_generations
+            select source_id,source_id,source_key,1,'trusted',10,1,'','',1,'','' from ledger_sources;
+        with rows(id,task,parent,role,project,stamp,input,cached) as (values
+            (1,'a','','root',1,'2026-11-01T02:30:00Z',1500,0),
+            (2,'b','a','subagent',1,'2026-11-01T05:30:00Z',1500,0),
+            (3,'c','','root',2,'2026-11-01T06:31:00Z',3000,3000))
+        insert into ledger_usage_events
+            select id,id,0,stamp,unixepoch(stamp)*1000000,task,'turn',1,project,parent,role,
+                input,cached,0,0,0,input from rows;
+    "#)?;
+    usage_ledger::advance(&tx)?;
+    tx.commit()?;
+    let result = render(&path, None)?;
+    let report = html(&result);
+    assert!(report.contains("Last verified entries in pending files: Studio (2026-10-31)"));
+    let (_, breakdown) = report
+        .split_once(r#"data-report-section="project-breakdown""#)
+        .unwrap();
+    // The two 01:00 hours have opposite missing roles. Tooltips and
+    // accessible descriptions must both distinguish missing from zero.
+    for label in ["Root tasks", "Subagents"] {
+        let none = format!("{label}: No verified usage");
+        assert!(
+            report.contains(&format!("<span>{none}</span>")),
+            "unqualified role tooltip: {label}"
+        );
+        assert!(!report.contains(&format!("{label}: No usage")));
+    }
+    assert!(report.contains(r#"aria-description="Root tasks: No verified usage; Subagents: $"#));
+    assert!(report.contains("3,000 tokens; Subagents: No verified usage"));
+    for (unit, position) in [("cost", 0), ("tokens", 1)] {
+        let (_, chart) = breakdown
+            .split_once(&format!("data-comparison-metric=\"{unit}\""))
+            .unwrap();
+        let matrix = chart.split_once("class=\"model-legend\"").unwrap().0;
+        let rows = matrix
+            .split("data-project-key=\"")
+            .skip(1)
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[position].starts_with("alpha\""));
+        assert!(
+            rows[position].contains("History pending") && rows[position].contains("2026-10-31")
+        );
+        assert!(rows[position].contains("Studio Root tasks, no verified usage"));
+        assert!(rows[1 - position].starts_with("beta\""));
+        assert!(
+            !rows[1 - position].contains("History pending"),
+            "other project marked pending"
+        );
+    }
+    let tx = db.transaction()?;
+    tx.execute_batch(
+        "update ledger_generations set captured_size=50 where source_id=1;
+                      update ledger_sources set is_stale=0, stale_reason='' where source_id=1;",
+    )?;
+    usage_ledger::advance(&tx)?;
+    tx.commit()?;
+    let complete = render(&path, None)?;
+    assert!(!html(&complete).contains("History pending"));
+    assert!(html(&complete).contains(r#"aria-description="Root tasks: No usage; Subagents: $"#));
+    assert!(html(&complete).contains("3,000 tokens; Subagents: No usage"));
+    assert!(!html(&complete).contains("Root tasks: No verified usage"));
+    Ok(())
+}
+
+#[test]
 fn tiny_costs_keep_distinct_labels_and_accessible_comparisons() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("private/test.db");
@@ -176,5 +264,57 @@ fn tiny_costs_keep_distinct_labels_and_accessible_comparisons() -> Result<()> {
     assert!(html(&open).contains("0 observed periods"));
     assert!(html(&open).contains(r#"aria-label="Allowance period history"></ol>"#));
     assert!(!html(&open).contains(r#"<table class="allowance-reset-periods">"#));
+    Ok(())
+}
+
+#[test]
+fn coverage_stays_with_totals_even_if_no_project_can_be_shown() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("private/test.db");
+    let db = usage_ledger::open_writer(&path)?;
+    let mut dashboard = Dashboard::default();
+    let mut report = || {
+        dashboard.report(
+            &path,
+            &json!({"timezone":"America/Toronto"}),
+            &Query::new(),
+            "2026-11-01T06:45:00Z".parse().unwrap(),
+        )
+    };
+    let before = report()?;
+    let indicator = r#"class="capture-coverage" role="status""#;
+    assert!(!html(&before).contains(indicator));
+    db.execute("insert into ledger_sources values(1,'s','private/path','dir','active','1','2',10,1,'',null,0,0,'','')", [])?;
+    for _ in 0..2 {
+        let pending = report()?;
+        assert_eq!(before["ledger_revision"], pending["ledger_revision"]);
+        let (overview, _) = html(&pending).split_once("class=\"kpi\"").unwrap();
+        assert!(overview.contains(indicator) && overview.contains("1 file pending"));
+        assert!(html(&pending).contains("No verified usage in this selection."));
+        assert!(!html(&pending).contains("private/path"));
+    }
+    // A source without a trusted generation can be empty, with no byte backlog.
+    db.execute("update ledger_sources set size_bytes=0", [])?;
+    let unknown = report()?;
+    assert_eq!(unknown["status"]["coverage"]["complete"], false);
+    assert!(html(&unknown).contains(indicator));
+    assert!(html(&unknown).contains("No verified usage in this selection."));
+    assert!(!html(&unknown).contains("1 file pending"));
+
+    db.execute("delete from ledger_sources", [])?;
+    let clean = report()?;
+    assert_eq!(before["ledger_revision"], clean["ledger_revision"]);
+    assert!(!html(&clean).contains(indicator));
+    db.execute("insert into capture_runs(request_kind,started_at,completed_at,outcome,ledger_revision,stats_json,error)
+        values ('manual','2026-11-01T06:42:00Z','2026-11-01T06:43:00Z','failed',?,'{}','private/error')",
+        [usage_ledger::revision(&db)?])?;
+    let failed = report()?;
+    assert_eq!(failed["status"]["coverage"]["complete"], true);
+    let (overview, _) = html(&failed).split_once("class=\"kpi\"").unwrap();
+    assert!(
+        overview.contains(indicator) && overview.contains("Latest capture did not finish"),
+        "lost capture warning beside totals"
+    );
+    assert!(!html(&failed).contains("private/error"));
     Ok(())
 }

@@ -5,7 +5,7 @@ use crate::{
     history::History,
     invalidate,
     inventory::{Guards, sha},
-    parser::{Parsed, Record, parse},
+    parser::{Mode, Parsed, Record, parse},
     plan::{Group, Work},
     schedule,
     state::State,
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use usage_signals::ImageReplay;
 
+pub(crate) mod returned;
 pub const PROGRESS: &str = "stale append checkpoint: staged accounting replay pending";
 
 pub fn verify_installs(db: &Connection, installed: &[(String, i64, i64)]) -> Result<()> {
@@ -232,20 +233,26 @@ pub(crate) fn prepare(
 ) -> Result<Option<Work>> {
     let source = &h.inventory.files[g.files[0]];
     let epoch = invalidate::epoch(db, key)?;
-    checkpoint::verify(db, key, old, true)?;
+    if g.pruned {
+        ensure!(replay.is_none(), INVALID);
+        checkpoint::verify_pruned(db, key, old).context(returned::CONFLICT)?;
+    } else {
+        checkpoint::verify(db, key, old, true)?;
+    }
     ensure!(
         old.device != 0 && old.inode != 0 && source.stamp.inode != 0,
         INVALID
     );
     let images = ImageReplay::load(db, key, old.generation.context(INVALID)?, old.guards.offset)?;
     let origin = sha(serde_json::to_vec(&(
-        // Never resume chunks from a different image authority or a writer
-        // that recorded final deltas without the invocation/result proof.
+        // Chunks from older writers lack standalone completion evidence.
         (
-            if replay.is_some() {
-                "archive-v3-sound"
+            if g.pruned {
+                "returned-transition-prefix-v3"
+            } else if replay.is_some() {
+                "archive-v4-receipts"
             } else {
-                "image-batch-v5-sound"
+                "image-batch-v6-receipts"
             },
             images.fingerprint(),
         ),
@@ -312,14 +319,17 @@ pub(crate) fn prepare(
         .state
         .as_ref()
         .is_some_and(|s| s.rebound_ordinal.is_some());
-    let parsed = if let Some(parsed) = replay {
+    let mut parsed = if let Some(parsed) = replay {
         ensure!(
             !rebound && !parsed.more && parsed.guards.offset == source.stamp.size,
             INVALID
         );
         parsed
     } else {
-        parse(source, h, state, start, false, rebound)?
+        if g.pruned && start < old.guards.offset {
+            h.quantum = h.quantum.min(old.guards.offset - start);
+        }
+        parse(source, h, state, start, Mode::Replay { rebound })?
     };
     ensure!(!parsed.conflict, crate::counters::CONFLICT);
     ensure!(parsed.guards.offset > start, STALE);
@@ -350,6 +360,12 @@ pub(crate) fn prepare(
             && prior.root().history_mode == "paginated"
         {
             ensure!(prior.root() == root, INVALID);
+        }
+    }
+    if g.pruned {
+        ensure!(target == key && root.history_base.is_none(), INVALID);
+        if parsed.guards.offset == old.guards.offset {
+            returned::verify_prefix(db, key, old, &install, &parsed).context(returned::CONFLICT)?;
         }
     }
     if target != key {
@@ -406,7 +422,7 @@ pub(crate) fn prepare(
             .read::<ImageChunk>(db)
             .take(count)
             .map(|chunk| Ok(chunk?.images)),
-        &parsed.images,
+        &mut parsed.images,
         &parsed.state.image_capture,
     )?;
     if images.has_pending() {

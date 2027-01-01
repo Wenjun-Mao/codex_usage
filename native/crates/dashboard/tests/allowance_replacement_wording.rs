@@ -34,6 +34,48 @@ const TORONTO: &str = "America/Toronto";
 const OCT_2: f64 = 39. + 34. / 60.;
 
 #[test]
+fn observation_label_uses_the_selected_calendar_not_the_utc_prefix() -> Result<()> {
+    let jan_1 = 92. * 24.; // Fixture starts at Oct 1, 2026 UTC.
+    for (hour, zone, expected) in [
+        (1., TORONTO, "2026-12-31"),
+        (1., "UTC", "2027-01-01"),
+        (4., TORONTO, "2026-12-31–2027-01-01"),
+        (5., TORONTO, "2027-01-01"),
+        (-6., "Asia/Kolkata", "2026-12-31–2027-01-01"),
+    ] {
+        let start = jan_1 + hour;
+        let mut c = case(
+            [0., 1., 2., 3., 4.].map(|i| point(start + i / 4., 20. * i).deadline(start + 168.)),
+        );
+        c.timezone = zone;
+        c.costs = (1..=4).map(|i| (start + i as f64 / 4., 200)).collect();
+        let out = c.run()?;
+        let h = &out.report["headline"];
+        assert_eq!(h["start"], at(start).to_rfc3339());
+        assert_eq!(h["fit_end"], at(start + 1.).to_rfc3339());
+        assert_eq!(h["estimate"]["value"], 1000.);
+        let label = out
+            .html
+            .split_once("<p>Observed ")
+            .unwrap()
+            .1
+            .split_once("</p>")
+            .unwrap()
+            .0;
+        assert_eq!(label.split(" · ").next(), Some(expected), "{zone}, {hour}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unpriced_observation_label_uses_local_window_dates() -> Result<()> {
+    let out = forecast(2., 3600, 86400, TORONTO)?;
+    assert!(out.report["headline"].is_null());
+    assert!(out.html.contains("Observed 2026-09-30</p>"));
+    Ok(())
+}
+
+#[test]
 fn dates_after_tomorrow_keep_the_full_local_date() -> Result<()> {
     // Oct 2 22:00 UTC to Oct 4 20:45 UTC.
     let out = forecast(46., 46 * 3600 + 2700, 5 * 86400, TORONTO)?;

@@ -118,8 +118,13 @@ async function summary(page, scenario) {
   assert.equal(await cost.locator('.allowance-value').innerText(),
     prior ? '$1,260.00' : missing ? 'Insufficient data' : '$1,000.00');
   if (prior) {
-    assert.match(await cost.innerText(), /Observed 2026-09-30–2026-09-30/);
+    // Sep 30 00:00–20:00 UTC spans Sep 29 20:00 to Sep 30 16:00 in Toronto.
+    assert.match(await cost.innerText(), /Observed 2026-09-29–2026-09-30/);
     assert.doesNotMatch(await cost.innerText(), /2026-10-02/);
+  } else if (scenario === 'insufficient') {
+    assert.match(await cost.innerText(), /Observed 2026-10-02(?!–)/);
+  } else if (scenario === 'qualified') {
+    assert.match(await cost.innerText(), /Observed 2026-09-30–2026-10-02/);
   }
   assert(await section.locator('.allowance-heading,.allowance-bucket-summary').evaluateAll(es =>
     es.every(e => {

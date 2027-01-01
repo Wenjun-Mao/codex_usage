@@ -68,9 +68,8 @@ fn restore(f: &Fixture, source: &str, cache_only: bool) {
         .unwrap()
         .iter()
         .find(|x| x[0] == "@PATH_KEY@")
-        .unwrap()[1]
-        .as_str()
-        .unwrap();
+        .map_or("", |row| row[1].as_str().unwrap());
+    assert!(!path.is_empty() || !source.contains("@PATH_KEY@"));
     let path = path
         .replace("@HOME@", home.to_str().unwrap())
         .replace('\\', "/");
@@ -252,4 +251,74 @@ fn assert_sound_only(f: &Fixture, v: &serde_json::Value, source: &std::fs::Metad
     assert_eq!(again["source_bytes_read"], 0);
     assert_eq!(again["file_errors"], 0);
     assert_eq!(f.revision(), rev);
+}
+
+// Unmodified 2.14.0 capture followed by a second capture with the file
+// absent. Only the home, physical stamps and file identity are rebound.
+#[test]
+fn missing_released_transition_set_is_restored_only_with_its_owner() {
+    for mode in [
+        "returned",
+        "previous-refusal",
+        "present",
+        "changed",
+        "bad-receipt",
+    ] {
+        let f = setup();
+        restore(&f, include_str!("fixtures/missing-2.14.json"), false);
+        assert_eq!(
+            f.scalar::<i64>("select next_candidate_index from parser_checkpoints"),
+            1
+        );
+        assert_eq!(
+            f.scalar::<i64>("select count(*) from transition_candidates"),
+            0
+        );
+        assert_eq!(f.totals(), [1234]);
+        let edit = match mode {
+            "previous-refusal" => {
+                "update files set is_missing=0,missing_since=null,
+                error='stale append checkpoint: inconsistent stored generation';
+                update ledger_sources set is_missing=0,is_stale=1,missing_since=null,
+                stale_reason='stale append checkpoint: inconsistent stored generation'"
+            }
+            "present" => "update session_metadata set is_missing=0",
+            "changed" => {
+                "update usage_records set total_tokens=1233,input_tokens=999;
+                update ledger_usage_events set total_tokens=1233,input_tokens=999"
+            }
+            "bad-receipt" => {
+                "insert into schema_meta select 'native-language-v1:'||file_key,'broken' from files"
+            }
+            _ => "select 1",
+        };
+        f.open().execute_batch(edit).unwrap();
+        let old = f.totals();
+        let allow = matches!(mode, "returned" | "previous-refusal");
+        let stats = f.capture();
+        assert_eq!(stats["file_errors"], i32::from(!allow), "{mode}: {stats}");
+        assert_eq!(f.totals(), old);
+        assert_eq!(
+            f.scalar::<i64>("select count(*) from transition_candidates"),
+            i64::from(allow)
+        );
+        assert_eq!(
+            f.scalar::<i64>("select count(*) from ledger_generations where status='superseded'"),
+            i64::from(allow)
+        );
+        if allow {
+            assert_eq!(
+                f.scalar::<String>("select raw_path from transition_candidates"),
+                "/work/working"
+            );
+            assert_eq!(
+                f.scalar::<i64>("select is_missing from session_metadata"),
+                0
+            );
+            let again = f.capture();
+            assert_eq!(again["file_errors"], 0);
+            assert_eq!(again["source_bytes_read"], 0);
+            assert_eq!(f.totals(), [1234]);
+        }
+    }
 }

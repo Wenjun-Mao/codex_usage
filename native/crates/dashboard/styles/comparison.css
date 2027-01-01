@@ -148,6 +148,21 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .capture-coverage {
+      margin: 0 0 10px;
+      color: var(--cu-amber, var(--highlight));
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .project-pending {
+      display: block;
+      color: var(--cu-amber, var(--highlight));
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.35;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
     .breakdown-bar-value {
       color: var(--muted);
       font-size: 12px;

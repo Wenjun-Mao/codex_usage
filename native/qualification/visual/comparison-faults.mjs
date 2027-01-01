@@ -9,6 +9,9 @@ function corrupt(name) {
   const mix = document.querySelector('.model-mix-chart');
   const rows = document.querySelector('[data-report-section=project-details] tbody').rows;
   switch (name) {
+    case 'hidden partial total': return document.querySelector('.capture-coverage').remove();
+    case 'unmarked project': return leader.querySelector('.project-pending').remove();
+    case 'misplaced warning': return split.querySelector('[role=rowheader]').append(leader.querySelector('.project-pending'));
     case 'wrong cache discount': return document.querySelector('.read-discount strong').textContent='$0.0100';
     case 'wrong output cost': return document.querySelector('.part-values div:last-child strong').textContent='$0.0000';
     case 'fabricated role split': return document.querySelector('.daily-bar-fill i').style.height='50%';
@@ -45,7 +48,8 @@ export async function rejectCorruptions(page) {
   const mutations = ['token-selected cost chart','leader omitted','wrong order','skipped keyboard target',
     'stale root bar','stale share','wrong grouped amount','wrong total','swapped dollars','wrong model width',
     'wrong segment width','wrong model price','wrong role price','matching incorrect labels',
-    'wrong cache discount','wrong output cost','fabricated role split'];
+    'wrong cache discount','wrong output cost','fabricated role split',
+    'hidden partial total','unmarked project','misplaced warning'];
   for (const name of mutations) {
     await page.reload();
     await page.evaluate(corrupt, name);

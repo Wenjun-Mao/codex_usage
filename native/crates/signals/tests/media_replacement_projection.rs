@@ -7,7 +7,7 @@ mod source {
 }
 
 use serde_json::{Value, json};
-use source::projection::Projection;
+use source::projection::{Compaction, Projection};
 
 fn restart(raw: &[u8], stride: usize) -> Value {
     let mut projection = Projection::default();
@@ -154,4 +154,36 @@ fn reordered_nullable_headers_match_whole_object_after_every_chunk() {
         });
         assert_eq!(n, 144);
     }
+}
+
+#[test]
+fn compaction_restarts_at_byte_splits_without_retaining_body_keys_or_strings() {
+    let header =
+        br#"{"timestamp":"2027-01-01T02:50:00Z","ordinal":42,"type":"compacted","payload":{"#;
+    let mut c = Compaction::start(header).unwrap();
+    let body = r#""private-key":["private-text","braces }]",{"type":"FAKE","n":-1.2e+3,"v":"\u4e2d"}],"last":null}}"#;
+    let text = body.replace("private-text", "private-text\u{2028}\u{1f310}");
+    for b in text.bytes() {
+        c.feed(&[b]);
+        assert!(!c.invalid());
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(!saved.contains("private") && !saved.contains("FAKE"));
+        assert!(saved.len() < 4096);
+        c = serde_json::from_str(&saved).unwrap();
+    }
+    assert_eq!(c.finish(), Some(42));
+    for part in [
+        &b"\"private\":[1,]}"[..],
+        b"\"private\":\"\xff\"}}",
+        b"}]\n",
+        b"}}{}",
+        b"},\"type\":\"compacted\"}",
+        b"},\"ordinal\":42}",
+        b"\"bad\":null,}}",
+    ] {
+        let mut c = Compaction::start(header).unwrap();
+        c.feed(part);
+        assert!(c.finish().is_none());
+    }
+    assert!(Compaction::start(br#"{"ordinal":42,"type":"event_msg","payload":{"#).is_none());
 }

@@ -51,7 +51,12 @@ function interval({ range, start_date, end_date }, today) {
     case "all": return ["", "9999-12-31"];
     case "custom": return [start_date, end_date];
     case "today": return [today, today];
-    case "month": return [today.slice(0, 8) + "01", today];
+    case "month": {
+      // These are local date labels. Day zero of the next month is the inclusive end.
+      const [year, month] = today.split("-").map(Number);
+      const end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+      return [today.slice(0, 8) + "01", end];
+    }
     case "30d":
     case "": return [new Date(Date.parse(today) - 29 * 86400000).toISOString().slice(0, 10), today];
     default: throw Error("missing selection contract");

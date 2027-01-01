@@ -2,7 +2,7 @@
 //! a guard-verified append, a replay never copies old operations by ID.
 use super::{
     Changes, ImageBatch, Operation, artifacts, publication,
-    replay_proof::{CONFLICT, digest},
+    replay_proof::{CONFLICT, Step, digest},
     store,
 };
 use anyhow::{Context, Result, ensure};
@@ -66,14 +66,15 @@ impl ImageReplay {
     }
 
     /// Fold all completed, chain-checked chunks before the last slice. A
-    /// successful proof returns the expected post-publication fingerprint
-    /// and whether a previously pending call now requires a verified suffix.
+    /// successful proof adds any re-proved backfill projections to the final
+    /// slice for publication and returns the expected fingerprint and whether
+    /// a previously pending call now requires a verified suffix.
     pub fn verify(
         &self,
         db: &Connection,
         target: &str,
         chunks: impl Iterator<Item = Result<ImageBatch>>,
-        tail: &ImageBatch,
+        tail: &mut ImageBatch,
         pending: &[Value],
     ) -> Result<(String, bool)> {
         ensure!(self.key == target || self.facts.is_empty(), CONFLICT);
@@ -87,6 +88,32 @@ impl ImageReplay {
         let mut facts = Changes::new();
         for (id, op) in batch.changes {
             facts.insert(id, resolved(db, target, op)?);
+        }
+        // Only restore a *previously dual-recorded* completion, not every
+        // wrapper. Both projections must independently match the trusted
+        // generation, including their own timestamps, kinds and evidence.
+        let mut restored = Changes::new();
+        for (call, item) in batch.steps.iter().filter_map(|s| s.paired_item()) {
+            let id = &item.tool_call_id;
+            let Some(old) = self.facts.get(id) else {
+                continue;
+            };
+            if facts.contains_key(id) {
+                continue;
+            }
+            let wrapper = facts.get(call).context(CONFLICT)?;
+            let receipt = resolved(db, target, item.clone())?;
+            ensure!(
+                receipt.is_item()
+                    && receipt == *old
+                    && self.facts.get(call) == Some(wrapper)
+                    && wrapper.task_id == receipt.task_id
+                    && wrapper.turn_id == receipt.turn_id
+                    && wrapper.usage["image_item_hash"] == receipt.usage["image_item_hash"],
+                CONFLICT
+            );
+            facts.insert(id.clone(), receipt);
+            restored.insert(id.clone(), item.clone());
         }
         for (id, old) in &self.facts {
             let new = facts.get(id).context(CONFLICT)?;
@@ -102,6 +129,10 @@ impl ImageReplay {
                     CONFLICT
                 );
             }
+        }
+        for (id, op) in restored {
+            tail.steps.push(Step::image_item(&op));
+            tail.changes.insert(id, op);
         }
         let expected = Self {
             key: target.into(),

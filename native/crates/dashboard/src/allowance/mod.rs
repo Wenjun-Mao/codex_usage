@@ -8,13 +8,13 @@ mod time;
 mod weekly;
 
 use anyhow::{Context, Result, ensure};
+use chrono_tz::Tz;
 use navigation::{Navigation, State};
 use serde_json::Value;
 use std::fmt::Write;
 use time::{duration, label, percent, reading, reset, series, values};
 use usage_account::Account;
 use usage_query::Selection;
-use usage_view::escape;
 
 // Raw meter attributes and inspection rows retain float precision, unlike
 // the compact percent label. The source pads small exponents to two places.
@@ -94,7 +94,7 @@ fn buckets(data: &Value, s: &Selection, layout: Layout) -> Result<String> {
     Ok(html)
 }
 
-fn economics(data: &Value) -> String {
+fn economics(data: &Value, tz: Tz) -> String {
     let headline = &data["headline"];
     let previous = data["headline_previous"] == true;
     let window = if headline.is_null() {
@@ -133,24 +133,18 @@ fn economics(data: &Value) -> String {
         } else if previous || multiple {
             write!(html, "{}</p><p>", series(window)).unwrap();
         }
-        let from = window["start"].as_str().unwrap_or("");
-        let to = window["fit_end"]
-            .as_str()
-            .filter(|_| !headline.is_null())
-            .or_else(|| window["end"].as_str())
-            .unwrap_or("");
+        let end = if !headline.is_null() && !window["fit_end"].is_null() {
+            &window["fit_end"]
+        } else {
+            &window["end"]
+        };
         let qualifier = if !headline.is_null() && (previous || strong) {
             format!(" · {confidence} confidence")
         } else {
             String::new()
         };
-        write!(
-            html,
-            "Observed {}–{}{qualifier}</p>",
-            escape(from.get(..10).unwrap_or("")),
-            escape(to.get(..10).unwrap_or(""))
-        )
-        .unwrap();
+        let dates = time::observation_dates(&window["start"], end, tz);
+        write!(html, "{dates}{qualifier}</p>").unwrap();
     }
     if headline.is_null() {
         html.push_str("<p class=\"muted\">The latest window has no valid priced estimate.</p>");
@@ -209,7 +203,7 @@ pub(super) fn panel(
     let html = format!(
         r#"<section class="card plan-allowance" id="plan-allowance" aria-labelledby="plan-allowance-title"><div class="allowance-heading"><h2 id="plan-allowance-title">Plan Allowance</h2>{title}</div><p class="muted">Account-wide · unaffected by project and date filters.</p><div class="allowance-buckets">{}</div><h3>Observed API-equivalent value per 100% allowance</h3><div class="allowance-economics">{}</div>{warning}<details class="allowance-history-panel"{open}><summary>Allowance history</summary><!-- allowance-history:start -->{history}<!-- allowance-history:end -->{}</details></section>"#,
         buckets(data, s, layout)?,
-        economics(data),
+        economics(data, s.timezone),
         balance::details(data, s.timezone)
     );
     Ok((html, nav.payload))

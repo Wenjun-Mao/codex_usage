@@ -135,6 +135,43 @@ impl Store<'_> {
         ], |r| r.get(0))?)
     }
 
+    pub(super) fn observe_growth(
+        &self,
+        key: &str,
+        original: &Source,
+        s: &Source,
+        saved: Saved,
+    ) -> Result<()> {
+        let mut proof = saved.receipt.context("missing growth receipt")?;
+        ensure!(
+            !proof.more
+                && proof.generation == saved.generation
+                && proof.offset == saved.guards.offset
+                && proof.offset < s.stamp.size
+                && proof.members == [(original.name().to_owned(), original.stamp)],
+            "unexpected growth receipt"
+        );
+        proof.more = true;
+        proof.members[0].1 = s.stamp;
+        self.source(key, s, Some(&saved.session), "")?;
+        let size = i64::try_from(s.stamp.size)?;
+        let estimate = size
+            .checked_add(4096)
+            .context("growing session too large")?;
+        ensure!(self.db.execute(
+            "update session_metadata set session_bytes=?, estimated_sync_bytes=? where file_key=?",
+            params![size, estimate, key],
+        )? == 1, "missing growing session");
+        ensure!(
+            self.db.execute(
+                "update schema_meta set value=? where key=?",
+                (serde_json::to_string(&proof)?, format!("{RECEIPT}{key}")),
+            )? == 1,
+            "missing growth receipt"
+        );
+        Ok(())
+    }
+
     pub fn publish(
         &self,
         key: &str,

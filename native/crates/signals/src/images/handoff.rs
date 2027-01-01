@@ -1,5 +1,6 @@
 //! Ingest owns row admission, source guard validation and the transaction.
-//! Start each parse with ImageBatch::new(&state.image_capture). Call observe
+//! Start a new/append parse with ImageBatch::new, a rebuild with for_replay.
+//! Supply &state.image_capture to either constructor. Call observe
 //! for accepted JSON rows, prefix for the first segment of Skip/Drain only,
 //! then set state.image_capture = images.pending()? before hashing the state.
 //! Stage chunks carry ImageBatch; merge their deltas in order, current last.
@@ -25,6 +26,8 @@ const PREFIX: usize = 4096;
 /// changes travel through staging: its parser state already owns pending.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ImageBatch {
+    #[serde(skip)]
+    replay: bool,
     #[serde(skip)]
     pub(super) pending: Vec<Operation>,
     pub(super) changes: Changes,
@@ -57,6 +60,14 @@ impl ImageBatch {
             batch.pending.push(op);
         }
         Ok(batch)
+    }
+
+    /// Only a replay must independently re-prove old backfilled receipts.
+    pub fn for_replay(pending: &[Value]) -> Result<Self> {
+        Ok(Self {
+            replay: true,
+            ..Self::new(pending)?
+        })
     }
 
     /// Pending values belong to the parser checkpoint, not a separate cursor.
@@ -116,8 +127,17 @@ impl ImageBatch {
                     let mut session = self.context(state)?;
                     let timestamp = time(&event.timestamp).map(iso).unwrap_or_default();
                     let mut delta = Changes::new();
+                    let single = session.image_capture.len() == 1;
                     session.image_extension(home, &event.payload, &timestamp, &mut delta);
-                    self.record(session, delta, kind);
+                    // A backfill may also have seen this exact completion on
+                    // its own. Project it without invocation metadata; never
+                    // publish a second operation just because it is possible.
+                    let mut receipt = Changes::new();
+                    if self.replay && single && session.image_capture.is_empty() && delta.len() == 1
+                    {
+                        session.image_extension(home, &event.payload, &timestamp, &mut receipt);
+                    }
+                    self.record(session, delta, kind, receipt.into_values().next());
                 }
                 return Ok(());
             }
@@ -128,7 +148,7 @@ impl ImageBatch {
         let timestamp = time(&full["timestamp"]).map(iso).unwrap_or_default();
         let mut delta = Changes::new();
         session.image(home, &full, &timestamp, &mut delta);
-        self.record(session, delta, kind);
+        self.record(session, delta, kind, None);
         Ok(())
     }
 
@@ -170,13 +190,19 @@ impl ImageBatch {
             &["call_id", "tool_call_id", "id"],
         );
         let verified = delta.keys().all(|call| call == id);
-        self.record(session, delta, if verified { kind } else { "" });
+        self.record(session, delta, if verified { kind } else { "" }, None);
         Ok(true)
     }
 
-    fn record(&mut self, session: Session, delta: Changes, kind: &str) {
+    fn record(
+        &mut self,
+        session: Session,
+        delta: Changes,
+        kind: &str,
+        mut item: Option<Operation>,
+    ) {
         for (id, op) in delta {
-            self.steps.push(Step::new(&session, kind, &op));
+            self.steps.push(Step::new(&session, kind, &op, item.take()));
             op.put(id, &mut self.changes);
         }
         self.pending = session.image_capture;

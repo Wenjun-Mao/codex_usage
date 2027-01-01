@@ -32,7 +32,20 @@ async function metric(page, unit) {
   const chart = page.locator('.project-breakdown-chart:visible');
   assert.equal(await chart.count(), 1);
   const labels = chart.locator('[role="rowheader"]:visible');
-  assert.deepEqual(await labels.allInnerTexts(), expected[unit].slice(0,12));
+  const names=await labels.allInnerTexts();
+  assert.deepEqual(names.map(name=>name.replace(/\s+History pending$/,'')),expected[unit].slice(0,12));
+  const marked=await labels.evaluateAll(rows=>rows.flatMap(label=>{
+    const tag=label.querySelector('.project-pending');
+    if(!tag || !tag.getClientRects().length) return [];
+    const a=tag.getBoundingClientRect(),b=label.getBoundingClientRect();
+    return [[label.firstChild.textContent, tag.innerText,
+      a.top>=b.top-1 && a.bottom<=b.bottom+1 && tag.clientWidth+1>=tag.scrollWidth]];
+  }));
+  assert.deepEqual(marked,cost?[['Render','History pending',true]]:[]);
+  const warning=page.locator('.capture-coverage:visible');
+  assert.deepEqual(await warning.allInnerTexts(),['Partial history. 1 file pending. Totals include verified usage only.']);
+  const prior=await warning.boundingBox();
+  assert(prior.y+prior.height <= (await page.locator('.kpis').boundingBox()).y+1);
   const top = await labels.evaluateAll(xs => xs.map(e => e.getBoundingClientRect().top));
   assert(top.every((y,i) => !i || top[i-1] < y), 'visual order');
   const row = chart.locator('[data-project-key="Library01"]');

@@ -26,7 +26,20 @@ fn ranking() -> Result<Value> {
             ..event(r[1].as_str().unwrap(), r[2].as_i64().unwrap())
         })
         .collect();
-    let mut db = Ledger::new(&rows, |_| Ok(()))?;
+    // Keep the cost leader's root in its own pending file, independent
+    // of its subagent. It is rank 13 by tokens, so its label must disappear
+    // in that chart without losing the warning beside the totals.
+    let mut db = Ledger::new(&rows, |tx| {
+        tx.execute_batch("
+            insert into ledger_sources values(2,'s2','root','dir','active','1','3',20,1,'',null,0,0,'','');
+            insert into ledger_generations values(2,2,'g2',1,'trusted',10,1,'','',1,'','');
+            update ledger_usage_events set generation_id=2,source_record_index=0 where task_id='Render:root';
+            update ledger_usage_events set source_record_index=source_record_index-1 where generation_id=1;
+            update ledger_usage_events set source_record_index=source_record_index-1 where task_id='Render:subagent';
+            update ledger_generations set record_count=record_count-1 where generation_id=1;
+        ")?;
+        Ok(())
+    })?;
     db.now = start + Duration::minutes(1);
     Ok(db.report(&base("all"))?["html"].take())
 }

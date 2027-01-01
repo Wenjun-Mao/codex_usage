@@ -137,6 +137,7 @@
     "large issued charts stay byte-exact, including when notices move after them",
     "only an active fixed project selection has a shortcut; CSV remains command-palette only",
     "only overlay diagnostics leave the issued charts; values, scopes and speed stay in place",
+    "partial capture stays next to totals when detailed warnings move below the charts",
     "pricing and section help remain accessible without enabling scripts or changing issued links",
     "retained data stays dated and cannot replay old commands, including stale quota links",
     "storage diagnostics sit below all rows and stay escaped",
@@ -149,6 +150,7 @@
   ],
   "test/lastVerifiedUsage.test.js": [
     "a report from the preceding collector day is replaced once before exposure",
+    "a retained complete report flags newly partial evidence without changing its values",
     "a retained report uses only a current, same-scope capture failure for its warnings",
     "failed transfer to another descriptor cannot repaint the old trusted frame",
     "new collector supersedes an outstanding report without repeated same-collector refresh",
@@ -157,6 +159,10 @@
   ],
   "test/packageContent.test.js": [
     "each platform VSIX contains exactly its matching bundled collector"
+  ],
+  "test/reportCalendar.test.js": [
+    "capture, failure and retained timestamps use the same calendar as the range",
+    "custom ranges default to seven report dates and reject invalid calendar days"
   ],
   "test/reportHtml.test.js": [
     "loading and error documents honor the explicit report theme",
@@ -195,6 +201,7 @@
   "test/usageRefreshPolicy.test.js": [
     "an open usage report refreshes only after meaningful ledger status changes",
     "capture failure, recovery and changed coverage refresh at one revision",
+    "coverage and allowance evidence refresh in either direction at one revision",
     "quota freshness and elapsed deadlines refresh without ledger mutations"
   ]
 }

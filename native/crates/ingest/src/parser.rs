@@ -51,13 +51,19 @@ fn update(target: &mut String, s: &str) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Initial,
+    Append,
+    Replay { rebound: bool },
+}
+
 pub fn parse(
     s: &Source,
     history: &mut History<'_>,
     mut state: State,
     start: u64,
-    allow_gap: bool,
-    guard_replay: bool,
+    mode: Mode,
 ) -> Result<Parsed> {
     let mut reader = match &history.projection {
         Some(p) => Reader::bounded(s, p.input.duplicate()?, start, history.quantum)?,
@@ -67,13 +73,20 @@ pub fn parse(
     let mut offset = start;
     let mut records = Vec::new();
     let home = s.dir.parent().context("missing sessions parent")?;
-    let mut images = usage_signals::ImageBatch::new(&state.image_capture)?;
+    let mut images = match mode {
+        Mode::Replay { .. } => usage_signals::ImageBatch::for_replay(&state.image_capture)?,
+        _ => usage_signals::ImageBatch::new(&state.image_capture)?,
+    };
     let mut audio = crate::audio::Batch::default();
     let mut quota = usage_probe::QuotaCache::default();
     let mut candidates = Vec::new();
     let mut project = None;
     let mut drain = state.row_drain.as_object().is_some_and(|v| !v.is_empty());
-    if drain {
+    if drain && state.row_drain["relevance"] == "rebound_compaction" {
+        ensure!(state.rebound_ordinal.is_some(), CONFLICT);
+        reader.compaction = Some(serde_json::from_value(state.row_drain["body"].clone())?);
+        drain = false;
+    } else if drain {
         ensure!(
             matches!(
                 state.row_drain["relevance"].as_str(),
@@ -94,11 +107,19 @@ pub fn parse(
         {
             p.timing.observe(reader.bytes())?;
         }
-        if !drain && matches!(&row, Row::Skip | Row::Drain) {
+        if !drain && reader.compaction.is_none() && matches!(&row, Row::Skip | Row::Drain) {
             images.prefix(home, reader.prefix(), &state)?;
         }
         match row {
             Row::Pending => break,
+            Row::Compacted(ordinal) => {
+                state.rebound_ordinal = Some(rebound.context(CONFLICT)?.max(ordinal));
+                state.row_drain = json!({});
+            }
+            Row::Drain if reader.compaction.is_some() => {
+                state.row_drain =
+                    json!({"relevance":"rebound_compaction","body":reader.compaction});
+            }
             Row::Drain => {
                 state.row_drain = json!({"relevance":"irrelevant","projection":{
                     "stack":[],"value":{},"token":null,"done":false,"error":true,"utf8":""}});
@@ -160,8 +181,10 @@ pub fn parse(
                                 && state.root_session_is_fork
                                 && inline);
                             state.root_metadata = Some(state.metadata.clone());
-                            history.seed(&mut state, s, allow_gap)?;
-                            if guard_replay && state.history_baseline_pending {
+                            history.seed(&mut state, s, matches!(mode, Mode::Initial))?;
+                            if matches!(mode, Mode::Replay { rebound: true })
+                                && state.history_baseline_pending
+                            {
                                 state.history_baseline_pending = false;
                                 state.rebound_ordinal = state.metadata.history_ordinal;
                             }

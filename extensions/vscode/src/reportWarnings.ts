@@ -1,3 +1,4 @@
+import { reportStamp } from "./reportCalendar";
 import { escapeHtml } from "./reportChrome";
 import type { ControlState } from "./reportHtml";
 import { icon } from "./reportIcons";
@@ -13,7 +14,7 @@ const images = /(<p class="muted">No recorded image-generation activity was foun
 export function warningsFooter(state: ControlState, notes: string[]): string {
   if (state.lastCaptureFailed) {
     const date = new Date(state.lastCaptureAt);
-    const time = Number.isFinite(date.getTime()) ? " · " + escapeHtml(date.toLocaleString()) : "";
+    const time = Number.isFinite(date.getTime()) ? " · " + escapeHtml(reportStamp(date, state.reportScope?.timezone)) : "";
     notes = [`<strong>Capture failed</strong>${time}`, ...notes];
   }
   if (!notes.length) return "";

@@ -5,6 +5,7 @@ use crate::{
     events::Dimensions,
     history::History,
     invalidate,
+    inventory::{Guards, Source, SourceChanged},
     parser::Parsed,
     plan::{self, Work},
     schedule::Schedule,
@@ -105,6 +106,7 @@ pub(super) fn publish(
     } else {
         key.clone()
     };
+    let proven = work.parsed.guards.clone();
     let job = store.publish(&target, source, group, Some(old), work)?;
     let generation = job.generation;
     Dimensions::default().materialize(db, job)?;
@@ -128,9 +130,54 @@ pub(super) fn publish(
     replay.timing.publish(db, &target, generation)?;
     crate::audio::mark_replay(db, old.generation, generation)?;
     usage_ledger::advance(db)?;
-    for s in &pending.chain.pins {
+    finish(&store, pending, source, &proven, &target, generation)?;
+    Ok(n)
+}
+
+fn finish(
+    store: &Store<'_>,
+    pending: &Pending,
+    source: &Source,
+    proven: &Guards,
+    key: &str,
+    generation: i64,
+) -> Result<()> {
+    let chain = &pending.chain;
+    for s in &chain.pins[1..] {
         s.stable()?;
     }
-    source.stable()?;
-    Ok(n)
+    match chain.pins[0].stable() {
+        Ok(()) => return source.stable(),
+        Err(e)
+            if e.is::<SourceChanged>()
+                && source.compressed.is_none()
+                && source.storage == "active" => {}
+        Err(e) => return Err(e),
+    }
+    // A large generation swap can outlast the gap between two writes.
+    // Re-prove the same plaintext prefix as the worker's reopen_append.
+    // Only inventory advances; all accounting cursors stay at that prefix.
+    let next = chain.appended()?;
+    let saved = checkpoint::selected(store.db, key)?.context(INVALID)?;
+    ensure!(
+        saved.valid
+            && !saved.pending
+            && !saved.protected
+            && !saved.missing
+            && saved.generation == Some(generation)
+            && saved.guards == *proven
+            && proven.offset == source.stamp.size
+            && saved.path == source.name()
+            && source.stamp == chain.pins[0].stamp
+            && next.windows(proven.offset, &mut 0)?.guards(proven.offset) == *proven,
+        INVALID
+    );
+    let mut pins = chain.pins.clone();
+    pins[0] = next;
+    chain.index.verify(&pins)?;
+    store.observe_growth(key, source, &pins[0], saved)?;
+    for pin in &pins {
+        pin.stable()?;
+    }
+    Ok(())
 }

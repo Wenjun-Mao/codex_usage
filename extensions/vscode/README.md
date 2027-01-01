@@ -239,6 +239,11 @@ files to disk or counts a cumulative opening balance as a new response.
 When the records cannot be reconciled, the existing verified usage stays
 in the ledger and the gap remains visible.
 
+**History pending** marks the last verified project for a root task with
+unread history. Its totals may be low even if subagent usage is visible.
+The last verified date does not tell you when missing activity occurred.
+A gap without a known project still affects overall coverage.
+
 Deleted source tasks remain in historical totals only after their latest usage
 was captured. Run **Capture Usage** before deleting. Codex Usage cannot restore a
 deleted task.

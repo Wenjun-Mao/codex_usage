@@ -173,11 +173,13 @@ pub enum Row {
     Json(Value),
     Pending,
     Drain,
+    Compacted(u64),
 }
 
 pub struct Reader {
     reader: BufReader<Take<Input>>,
     pub keep_skipped: bool,
+    pub compaction: Option<usage_signals::Compaction>,
     buf: Vec<u8>,
     pub position: u64,
     end: u64,
@@ -207,6 +209,7 @@ impl Reader {
         Ok(Self {
             reader,
             keep_skipped: false,
+            compaction: None,
             buf: Vec::new(),
             position: start,
             end,
@@ -232,6 +235,23 @@ impl Reader {
     pub fn prefix(&self) -> &[u8] {
         &self.buf[..self.buf.len().min(PREFIX as usize)]
     }
+    fn drained(&mut self, complete: bool) -> Row {
+        if self.compaction.as_ref().is_some_and(|c| c.invalid()) {
+            return Row::Malformed;
+        }
+        if !complete {
+            // Only a clipped slice can checkpoint the body. Wait for the
+            // producer's newline at EOF, preserving the last safe cursor.
+            if self.compaction.is_some() && !self.clipped {
+                return Row::Pending;
+            }
+            return Row::Drain;
+        }
+        match self.compaction.take() {
+            Some(c) => c.finish().map_or(Row::Malformed, Row::Compacted),
+            None => Row::Skip,
+        }
+    }
     fn row(&mut self, drain: bool, recovered: bool) -> Result<Row> {
         self.buf.clear();
         if self.position == self.end {
@@ -242,7 +262,14 @@ impl Reader {
             .read_until(b'\n', &mut self.buf)? as u64;
         ensure!(n > 0, "source truncated while reading");
         self.position += n;
-        let skip = drain || (!recovered && irrelevant(&self.buf));
+        if recovered && !drain {
+            if let Some(c) = &mut self.compaction {
+                c.feed(&self.buf);
+            } else {
+                self.compaction = usage_signals::Compaction::start(&self.buf);
+            }
+        }
+        let skip = drain || self.compaction.is_some() || (!recovered && irrelevant(&self.buf));
         if !self.buf.ends_with(b"\n") && self.position < self.end {
             if skip {
                 loop {
@@ -250,16 +277,16 @@ impl Reader {
                     ensure!(!part.is_empty(), "source truncated while draining");
                     let newline = part.iter().position(|&b| b == b'\n');
                     let n = newline.map_or(part.len(), |i| i + 1);
+                    if let Some(c) = &mut self.compaction {
+                        c.feed(&part[..n]);
+                    }
                     if self.keep_skipped {
                         self.buf.extend_from_slice(&part[..n]);
                     }
                     self.reader.consume(n);
                     self.position += n as u64;
-                    if newline.is_some() {
-                        return Ok(Row::Skip);
-                    }
-                    if self.position == self.end {
-                        return Ok(Row::Drain);
+                    if newline.is_some() || self.position == self.end {
+                        return Ok(self.drained(newline.is_some()));
                     }
                 }
             }
@@ -267,10 +294,11 @@ impl Reader {
                 .take(MAX_ROW + 1 - n)
                 .read_until(b'\n', &mut self.buf)? as u64;
             ensure!(self.buf.len() as u64 <= MAX_ROW, crate::schedule::OVERSIZE);
-        } else if skip && !self.buf.ends_with(b"\n") {
-            return Ok(Row::Drain);
         }
-        if skip || (!recovered && self.buf.iter().all(u8::is_ascii_whitespace)) {
+        if skip {
+            return Ok(self.drained(self.buf.ends_with(b"\n")));
+        }
+        if !recovered && self.buf.iter().all(u8::is_ascii_whitespace) {
             return Ok(Row::Skip);
         }
         let complete = self.buf.ends_with(b"\n");

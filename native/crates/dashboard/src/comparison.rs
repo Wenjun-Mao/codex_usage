@@ -1,4 +1,5 @@
 use crate::{
+    coverage::ProjectCoverage,
     summary::{cost_html, covered, share, tenths},
     tables,
     temporal::{empty, no_data},
@@ -186,7 +187,7 @@ fn models(data: &Usage, bs: &[Bucket], partial: bool, compact: bool) -> String {
     html
 }
 
-fn role(html: &mut String, g: &Group, bs: &[Bucket], i: usize, scale: &Scale) {
+fn role(html: &mut String, g: &Group, bs: &[Bucket], i: usize, scale: &Scale, partial: bool) {
     let (kind, label) = if i == 0 {
         ("root", "Root tasks")
     } else {
@@ -198,7 +199,12 @@ fn role(html: &mut String, g: &Group, bs: &[Bucket], i: usize, scale: &Scale) {
     let cost_share = cost_share(t, &g.total);
     write!(html, r#"<div class="project-role-cell project-role-cell-{kind}" role="cell" data-role-label="{label}""#).unwrap();
     if t.total() == 0 {
-        write!(html, r#" aria-label="{project} {label}, no usage""#).unwrap();
+        let none = if partial {
+            "no verified usage"
+        } else {
+            "no usage"
+        };
+        write!(html, r#" aria-label="{project} {label}, {none}""#).unwrap();
     }
     write!(html, r#"><div class="project-role-metric"><span class="project-role-metric-total">{}</span><span aria-hidden="true">|</span><span class="project-role-metric-cost">{}</span><span aria-hidden="true">|</span><span class="project-role-share project-role-token-share">{token_share:.1}%</span><span class="project-role-share project-role-cost-share">{cost_share}</span></div><div class="project-role-track">"#, short(t.total()), cost_html(t, 2)).unwrap();
     if t.total() == 0 {
@@ -219,12 +225,18 @@ fn role(html: &mut String, g: &Group, bs: &[Bucket], i: usize, scale: &Scale) {
     html.push_str("</div></div></div></div>");
 }
 
-fn projects(data: &Usage, bs: &[Bucket], rank: RankBy, partial: bool, compact: bool) -> String {
+fn projects(
+    data: &Usage,
+    bs: &[Bucket],
+    rank: RankBy,
+    coverage: &ProjectCoverage,
+    compact: bool,
+) -> String {
     let title = "Top projects by selected metric";
     let mut groups = rank.projects(data);
     groups.truncate(12);
     if groups.is_empty() {
-        return empty(title, &no_data(partial, ""), compact);
+        return empty(title, &no_data(!coverage.headline.is_empty(), ""), compact);
     }
     let scale = [0, 1].map(|i| {
         groups
@@ -236,9 +248,13 @@ fn projects(data: &Usage, bs: &[Bucket], rank: RankBy, partial: bool, compact: b
         r#"<div class="project-breakdown-chart" role="group" aria-label="{title}"><div class="project-breakdown-matrix" role="table" aria-label="{title}"><div class="project-breakdown-header" role="row"><span class="project-column-heading" role="columnheader">Project</span><span class="role-column-heading" role="columnheader">Root tasks</span><span class="role-column-heading" role="columnheader">Subagents</span><span class="project-total-heading" role="columnheader">Total</span></div>"#
     );
     for (key, g) in groups {
-        write!(html,r#"<div class="project-breakdown-row" role="row" data-project-key="{}"><span class="breakdown-bar-label" role="rowheader">{}</span>"#,escape(key),escape(&g.label)).unwrap();
+        write!(html,r#"<div class="project-breakdown-row" role="row" data-project-key="{}"><span class="breakdown-bar-label" role="rowheader">{}"#,escape(key),escape(&g.label)).unwrap();
+        if let Some(day) = coverage.pending_roots.get(key) {
+            write!(html, r#"<small class="project-pending" title="Latest verified entry in pending root files: {day}. Missing dates are unknown.">History pending</small>"#).unwrap();
+        }
+        html.push_str("</span>");
         for (i, scale) in scale.iter().enumerate() {
-            role(&mut html, g, bs, i, scale);
+            role(&mut html, g, bs, i, scale, !coverage.headline.is_empty());
         }
         write!(
             html,
@@ -268,13 +284,19 @@ fn variants(cost: String, tokens: String) -> String {
 
 pub const SELECTOR: &str = r#"<section class="usage-comparison" aria-label="Usage chart comparison"><input class="comparison-scale-input" type="radio" name="usage-chart-scale" id="compare-scale-tokens" value="tokens"><input class="comparison-scale-input" type="radio" name="usage-chart-scale" id="compare-scale-cost" value="cost" checked><div class="comparison-scale-toolbar"><span class="comparison-scale-label">Overview</span><span class="comparison-scale-options" role="group" aria-label="Compare chart bars by"><label for="compare-scale-tokens">Tokens</label><label for="compare-scale-cost">API cost</label></span></div>"#;
 
-pub fn render(data: &Usage, speed: &SpeedReport, notice: &str, compact: bool) -> String {
-    let partial = !notice.is_empty();
+pub fn render(
+    data: &Usage,
+    speed: &SpeedReport,
+    coverage: &ProjectCoverage,
+    compact: bool,
+) -> String {
+    let notice = &coverage.notice;
+    let partial = !coverage.headline.is_empty();
     let cost = buckets(data, RankBy::ApiCost);
     let tokens = buckets(data, RankBy::Tokens);
     let mut projects = variants(
-        projects(data, &cost, RankBy::ApiCost, partial, compact),
-        projects(data, &tokens, RankBy::Tokens, partial, compact),
+        projects(data, &cost, RankBy::ApiCost, coverage, compact),
+        projects(data, &tokens, RankBy::Tokens, coverage, compact),
     );
     if data.projects.len() > 12 {
         write!(

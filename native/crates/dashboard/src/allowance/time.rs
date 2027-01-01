@@ -44,6 +44,19 @@ pub fn at(v: &Value, tz: Tz) -> Option<DateTime<Tz>> {
     let us = (v.as_f64()? * 1e6).round_ties_even();
     DateTime::<Utc>::from_timestamp_micros(us as i64).map(|dt| dt.with_timezone(&tz))
 }
+
+pub fn observation_dates(start: &Value, end: &Value, tz: Tz) -> String {
+    let (Some(from), Some(to)) = (at(start, tz), at(end, tz)) else {
+        return "Observation dates unavailable".into();
+    };
+    let (from, to) = (from.date_naive(), to.date_naive());
+    if from == to {
+        format!("Observed {from}")
+    } else {
+        format!("Observed {from}–{to}")
+    }
+}
+
 pub fn observed(v: &Value, tz: Tz, full: bool) -> String {
     let Some(local) = at(v, tz) else {
         return "time unavailable".into();

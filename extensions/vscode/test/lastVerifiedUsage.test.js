@@ -203,3 +203,18 @@ test("new collector supersedes an outstanding report without repeated same-colle
   await late;
   assert.equal(webview.html, "disposed");
 });
+
+test("a retained complete report flags newly partial evidence without changing its values", () => {
+  const now = Date.now();
+  const { status, report } = fixture(now);
+  const view = new LastVerifiedUsage();
+  view.accept("collector", "range=today", report, controls, now);
+  const retain = change => view.retain("collector", "range=today", { ...status, ...change },
+    controls, "fixture", "offline", now + 100).html;
+  const warning = /Latest history is partial/;
+  const coverage = { complete: false, pending_files: 2 };
+  assert.match(retain({ coverage }), warning);
+  assert.match(retain({ coverage }), /Verified tokens/);
+  assert.doesNotMatch(retain({ ledger_revision: 9, coverage }), warning);
+  assert.doesNotMatch(retain({}), warning);
+});

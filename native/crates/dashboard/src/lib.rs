@@ -18,6 +18,7 @@ pub use styles::CSS;
 mod status;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+pub use coverage::pending_project_keys;
 use material::Material;
 use receipts::{Identity, Kind, Publication};
 use serde_json::{Value, json};

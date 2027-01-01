@@ -41,6 +41,22 @@ small independent model from synthetic ledger facts. Do not call a production
 price or sorting helper to construct its own answer. Replay and cold-versus-warm
 comparisons are additional consistency checks, not independent answers.
 
+### Example: a plausible subtotal
+
+A report can balance all the way to the export and still omit a busy root
+task. The [raw counter exercise](../native/tests/reconcile.rs) starts before
+the ledger. Pair it with [interrupted recovery](../native/crates/ingest/tests/archive/commit.rs)
+and [visible coverage](../native/crates/dashboard/tests/presentation.rs).
+Assert what is still missing as well as what is present. Include a replay
+with the same revision but a new local day or changed coverage.
+
+The [second quality audit](research/2027-01-01-testing-quality.md) connects
+historical regressions to their current tests. For accounting, recovery and
+calendar changes, run the offline fault check below after fetching locked
+dependencies. It builds disposable copies, checks the intended diagnostic
+for each substitution and reruns restored witnesses. Keep the masked
+negative control separate. A compile error is not a detection.
+
 ## Commands
 
 From the repository root, use Rust 1.98.0, Node 24, Python 3.13, uv and the
@@ -60,6 +76,11 @@ Run only the relevant commands during development:
 cargo test --locked --manifest-path native/Cargo.toml -p usage-dashboard --test comparison_ranking
 cargo test --locked --manifest-path native/Cargo.toml --test monetary
 cargo test --locked --manifest-path native/Cargo.toml -p usage-ingest --test differential --test released_inputs
+cargo test --locked --manifest-path native/Cargo.toml --test reconcile
+cargo test --locked --manifest-path native/Cargo.toml -p usage-ingest --test archive --test history --test returned
+cargo test --locked --manifest-path native/Cargo.toml -p usage-query --test clock
+node --test native/qualification/report/expected.test.mjs
+node native/qualification/faults/run.mjs
 npm test --prefix extensions/vscode
 uv run --locked python scripts/qualify_checks.py metadata
 uv run --locked python scripts/qualify_checks.py core

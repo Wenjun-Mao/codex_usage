@@ -213,3 +213,139 @@ fn present_but_short_predecessor_does_not_become_a_gap() {
         "paginated_history_source_unavailable"
     );
 }
+
+fn resumed_page() -> (Fixture, std::path::PathBuf) {
+    let f = setup();
+    let (base, page) = f.corpus();
+    fs::remove_file(base).unwrap();
+    f.capture();
+    replace(&page, &[turn("one", "next", 6), token(175, 7)]);
+    assert_eq!(f.capture()["files_appended"], 1);
+    assert_eq!(f.totals(), [30, 25]);
+    assert_eq!(f.state()["rebound_ordinal"], 7);
+    (f, page)
+}
+
+fn chunk(page: &std::path::Path, data: &[u8]) {
+    use std::io::Write;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(page)
+        .unwrap()
+        .write_all(data)
+        .unwrap();
+}
+
+fn compact() -> String {
+    format!(r#"{{"timestamp":"{TIME}","ordinal":9,"type":"compacted","payload":{{"message":""#)
+}
+
+#[test]
+fn resumed_compaction_crosses_quanta_without_releasing_an_unfinished_ordinal() {
+    let (f, page) = resumed_page();
+    let mut first = compact();
+    first.push_str("SENSITIVE_FRAGMENT");
+    first.push_str(&"z".repeat((16 << 20) - first.len() - 1));
+    first.push('\u{2028}');
+    chunk(&page, first.as_bytes());
+    let stats = f.capture();
+    assert_eq!(stats["file_errors"], 0, "{stats}");
+    assert_eq!(stats["baseline_pending"], true);
+    assert_eq!(f.state()["rebound_ordinal"], 7);
+    assert_eq!(f.totals(), [30, 25]);
+    assert!(!f.state().to_string().contains("SENSITIVE_FRAGMENT"));
+    chunk(
+        &page,
+        br#"","replacement_history":[{"type":"event_msg","payload":{"type":"token_count"}}]}}"#,
+    );
+    let incomplete = f.capture();
+    assert_eq!(incomplete["file_errors"], 0);
+    assert_eq!(
+        incomplete["pending_files"], 1,
+        "unclosed ordinal must stay pending"
+    );
+    assert_eq!(incomplete["baseline_pending"], false);
+    assert_eq!(f.capture()["source_bytes_read"], 0);
+    assert_eq!(f.state()["rebound_ordinal"], 7);
+    assert_eq!(f.totals(), [30, 25]);
+    chunk(&page, b"\n");
+    append(
+        &page,
+        &[turn("replayed", "wrong", 8), token(175, 9), token(200, 10)],
+    );
+    assert_eq!(f.capture()["file_errors"], 0);
+    assert_eq!(f.totals(), [30, 25, 25]);
+    assert_eq!(f.state()["current_model"], "next");
+    assert_eq!(f.state()["rebound_ordinal"], 10);
+    assert_eq!(f.state()["row_drain"], json!({}));
+    assert_eq!(f.capture()["source_bytes_read"], 0);
+}
+
+#[test]
+fn interrupted_compaction_rejects_late_discriminators_and_invalid_json() {
+    for tail in [
+        r#""},"type":"event_msg"}"#,
+        r#""},false}"#,
+        r#""},"\u006frdinal":77}"#,
+        r#"\q"}}"#,
+        r#"","a":[0,]}}"#,
+    ] {
+        let (f, page) = resumed_page();
+        chunk(
+            &page,
+            format!("{}{}", compact(), "x".repeat(5000)).as_bytes(),
+        );
+        let limits = usage_ingest::CaptureLimits {
+            file_bytes: 4096,
+            batch_bytes: 4096,
+        };
+        let stats =
+            usage_ingest::capture_with_limits(&mut f.open(), &f.home, false, limits, &[]).unwrap();
+        assert_eq!(stats["file_errors"], 0, "{stats}");
+        chunk(&page, format!("{tail}\n").as_bytes());
+        append(&page, &[token(200, 10)]);
+        assert_eq!(f.capture()["file_errors"], 1, "{tail}");
+        assert_eq!(f.totals(), [30, 25]);
+        assert_eq!(f.state()["rebound_ordinal"], 7);
+    }
+}
+
+#[test]
+fn moved_replacement_stays_incomplete_until_the_opening_source_returns() {
+    let f = setup();
+    let (base, page) = f.corpus();
+    let folder = f.home.join("archived_sessions");
+    fs::create_dir(&folder).unwrap();
+    let source = folder.join(page.file_name().unwrap());
+    fs::rename(&page, &source).unwrap();
+    assert_eq!(f.capture()["file_errors"], 0);
+    let original = fs::read(&base).unwrap();
+    fs::remove_file(&base).unwrap();
+    fs::copy(&source, &page).unwrap();
+    fs::remove_file(&source).unwrap();
+    append(&page, &[turn("next", "gpt-6.2-sol", 6), token(170, 7)]);
+    for _ in 0..2 {
+        let stats = f.capture();
+        assert_eq!(stats["file_errors"], 1, "missing opening accepted: {stats}");
+        assert_eq!(stats["baseline_pending"], false);
+        assert_eq!(f.totals(), [100, 20, 30]);
+        assert_eq!(
+            f.scalar::<i64>(
+                "select is_stale from ledger_sources where source_key like 'codex-usage:page:%'"
+            ),
+            1
+        );
+    }
+    fs::write(base, original).unwrap();
+    for _ in 0..3 {
+        let stats = f.capture();
+        assert_eq!(stats["file_errors"], 0, "{stats}");
+        if stats["baseline_pending"] == false {
+            break;
+        }
+    }
+    let mut totals = f.totals();
+    totals.sort();
+    assert_eq!(totals, [20, 20, 30, 100]);
+    assert_eq!(f.capture()["source_bytes_read"], 0);
+}
